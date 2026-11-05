@@ -663,6 +663,17 @@ class ScreenStateTests(unittest.TestCase):
         self.assertEqual(st.current(), "on")
 
 
+    def test_wake_turns_on_and_blocks_a_stale_off_report(self):
+        st = server.ScreenState()
+        st.report("off", 0)
+        st.wake()
+        self.assertEqual(st.current(), "on")
+        st.report("off", 0)          # the page has not seen the wake yet
+        self.assertEqual(st.current(), "on")
+        st.report("off", st.wake_id)  # it has: a later sleep is honoured
+        self.assertEqual(st.current(), "off")
+
+
 class ScreenHttp(unittest.TestCase):
     def setUp(self):
         import threading

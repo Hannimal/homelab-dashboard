@@ -819,10 +819,21 @@ class ScreenState:
         self.lock = threading.Lock()
         self.state = "on"
         self.stamp = time.time()
+        self.wake_id = 0   # counts wake-ups requested by the Pi itself (a touch seen while the display was off)
 
-    def report(self, state):
+    def report(self, state, seen_wake=None):
         with self.lock:
+            # A page that has not yet noticed the latest wake-up must not put the display back to sleep
+            if state == "off" and isinstance(seen_wake, int) and seen_wake < self.wake_id:
+                return
             self.state = state
+            self.stamp = time.time()
+
+    def wake(self):
+        """The Pi saw a touch while the display was off: switch on now, and tell the page to restart its timers."""
+        with self.lock:
+            self.wake_id += 1
+            self.state = "on"
             self.stamp = time.time()
 
     def current(self):
@@ -893,7 +904,7 @@ class Collector:
             "alerts": alerts,
             "updated": time.time(),
             "config_error": self.config_error,
-            "screen": cfg["screen"],
+            "screen": {**cfg["screen"], "wake_id": self.screen.wake_id},
             "summary": {
                 "hosts": len(hosts),
                 "online": sum(1 for h in hosts if h["online"]),
@@ -1019,17 +1030,20 @@ def make_handler(collector):
 
         def do_POST(self):
             route = self.path.split("?")[0]
-            if route not in ("/api/wifi/scan", "/api/wifi/connect", "/api/screen", "/api/power"):
+            if route not in ("/api/wifi/scan", "/api/wifi/connect", "/api/screen", "/api/screen/wake", "/api/power"):
                 return self.send_json({"error": "Not found."}, 404)
             if not self.local_request():
                 return self.send_json({"error": "This only works on the Pi's own screen."}, 403)
             body = self.read_json_body()
             if body is None:
                 return self.send_json({"error": "Bad request."}, 400)
+            if route == "/api/screen/wake":
+                collector.screen.wake()
+                return self.send_json({"ok": True})
             if route == "/api/screen":
                 if body.get("state") not in ("on", "off"):
                     return self.send_json({"error": "state must be on or off."}, 400)
-                collector.screen.report(body["state"])
+                collector.screen.report(body["state"], body.get("seen_wake"))
                 return self.send_json({"ok": True})
             if route == "/api/power":
                 try:

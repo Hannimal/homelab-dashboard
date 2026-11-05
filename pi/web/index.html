@@ -243,7 +243,7 @@
   setInterval(() => { if (view !== "overview" && Date.now() - lastTouch > IDLE_RETURN_MS) show("overview"); }, 5000);
 
   // ---- screen sleep (schedule and idle timeout come from the "screen" block of config.json)
-  let asleep = false, alertUntil = 0, seenAlerts = null, ignoreClicksUntil = 0, lastReport = { state: null, at: 0 };
+  let asleep = false, alertUntil = 0, seenAlerts = null, ignoreClicksUntil = 0, lastReport = { state: null, at: 0 }, seenWake = null;
   const screenCfg = () => (state && state.screen) || {};
 
   // Tell the Pi (screen-power.sh watches this) whether to switch the real display off.
@@ -252,9 +252,15 @@
     const s = asleep ? "off" : "on", now = Date.now();
     if (s === lastReport.state && now - lastReport.at < 30000) return;
     lastReport = { state: s, at: now };
-    fetch("/api/screen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: s }) }).catch(() => {});
+    fetch("/api/screen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: s, seen_wake: seenWake }) }).catch(() => {});
   }
   function screenTick() {
+    // The Pi saw a touch while the display was off (screen-power.sh): treat it like a touch on the page
+    const wid = screenCfg().wake_id;
+    if (typeof wid === "number") {
+      if (seenWake !== null && wid > seenWake) lastTouch = Date.now();
+      seenWake = wid;
+    }
     const sleepNow = HomelabScreen.shouldSleep(screenCfg(), Date.now(), lastTouch, alertUntil);
     if (sleepNow !== asleep) { asleep = sleepNow; document.body.classList.toggle("asleep", asleep); }
     reportScreen();

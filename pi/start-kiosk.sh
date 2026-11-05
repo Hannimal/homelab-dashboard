@@ -10,6 +10,29 @@ if ! command -v cage >/dev/null; then
   exit 1
 fi
 
+# Hide the mouse pointer. The page hides it with CSS, but the compositor still draws its own over
+# the desktop background and between page loads. A theme whose pointer is one transparent pixel fixes that.
+ICONS="$HOME/.cache/homelab-icons"
+if [ ! -f "$ICONS/blank/cursors/default" ]; then
+  mkdir -p "$ICONS/blank/cursors"
+  python3 - "$ICONS/blank" << 'PYEOF' || true
+import os, struct, sys
+root = sys.argv[1]
+hdr = struct.pack("<4sIII", b"Xcur", 16, 0x10000, 1)
+toc = struct.pack("<III", 0xfffd0002, 1, 28)
+img = struct.pack("<IIIIIIIII", 36, 0xfffd0002, 1, 1, 1, 1, 0, 0, 0) + struct.pack("<I", 0)
+data = hdr + toc + img
+names = ["default", "left_ptr", "arrow", "top_left_arrow", "pointer", "hand1", "hand2", "text", "xterm",
+         "watch", "wait", "crosshair", "grab", "grabbing", "move", "fleur", "not-allowed", "progress"]
+for n in names:
+    with open(os.path.join(root, "cursors", n), "wb") as f:
+        f.write(data)
+with open(os.path.join(root, "index.theme"), "w") as f:
+    f.write("[Icon Theme]\nName=blank\n")
+PYEOF
+fi
+export XCURSOR_PATH="$ICONS" XCURSOR_THEME=blank XCURSOR_SIZE=1
+
 for attempt in 1 2 3; do
   echo "=== $(date '+%F %T') starting kiosk (attempt $attempt)" >> "$LOG"
   cage -s -- /opt/homelab-dashboard/kiosk.sh >> "$LOG" 2>&1
