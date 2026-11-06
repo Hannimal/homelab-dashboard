@@ -61,10 +61,11 @@ apply() {
     log "$want via $method FAILED"; return 1
   fi
   if [ -n "$active" ] && power "$want" "$active"; then log "$want via $active"; return 0; fi
-  for m in wlr-randr backlight x11 vcgencmd; do
+  # Backlight first: switching the output itself (wlr-randr) kills Chromium's page on wake (grey screen)
+  for m in backlight x11 wlr-randr vcgencmd; do
     if power "$want" "$m"; then active="$m"; log "$want via $m"; return 0; fi
   done
-  log "$want: none of wlr-randr, backlight, x11, vcgencmd worked (the dashboard still goes black)"
+  log "$want: none of backlight, x11, wlr-randr, vcgencmd worked (the dashboard still goes black)"
   return 1
 }
 
