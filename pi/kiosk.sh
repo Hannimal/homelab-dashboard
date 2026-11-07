@@ -37,6 +37,7 @@ exec "$BROWSER" "${EXTRA[@]}" \
   --disable-infobars \
   --no-first-run \
   --disable-features=Translate,TranslateUI \
+  --disable-gpu \
   --disable-pinch \
   --overscroll-history-navigation=0 \
   --check-for-update-interval=31536000 \

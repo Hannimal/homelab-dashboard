@@ -663,6 +663,13 @@ class ScreenStateTests(unittest.TestCase):
         self.assertEqual(st.current(), "on")
 
 
+    def test_age_counts_since_the_last_report(self):
+        st = server.ScreenState()
+        st.report("on")
+        self.assertEqual(st.age(), 0)
+        st.stamp -= 200
+        self.assertGreaterEqual(st.age(), 200)
+
     def test_wake_turns_on_and_blocks_a_stale_off_report(self):
         st = server.ScreenState()
         st.report("off", 0)
@@ -702,7 +709,9 @@ class ScreenHttp(unittest.TestCase):
                 return e.code, json.loads(e.read())
 
     def test_page_reports_and_watcher_reads(self):
-        self.assertEqual(self.request("GET", "/api/screen"), (200, {"state": "on", "method": "backlight"}))
+        code, body = self.request("GET", "/api/screen")
+        self.assertEqual((code, body["state"], body["method"]), (200, "on", "backlight"))
+        self.assertIsInstance(body["age"], int)
         self.assertEqual(self.request("POST", "/api/screen", {"state": "off"}), (200, {"ok": True}))
         self.assertEqual(self.request("GET", "/api/screen")[1]["state"], "off")
         self.request("POST", "/api/screen", {"state": "on"})

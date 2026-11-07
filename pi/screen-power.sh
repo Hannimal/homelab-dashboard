@@ -96,13 +96,29 @@ PYEOF
 log "watcher started (method from config: ${method})"
 # The display may have been left dark by an earlier run that was killed: start from a known state
 apply on >/dev/null 2>&1
-tick=0
+tick=0; seen_fresh=0; stale_n=0
 # Stop when the browser (our parent, since kiosk.sh exec's into it) goes away
 while kill -0 "$PPID" 2>/dev/null; do
   json="$(curl -fs --max-time 3 "$URL" 2>/dev/null)" || json=""
   want="$(printf '%s' "$json" | sed -n 's/.*"state": *"\([a-z]*\)".*/\1/p')"
   m="$(printf '%s' "$json" | sed -n 's/.*"method": *"\([a-z0-9-]*\)".*/\1/p')"
   method="${m:-auto}"
+  # Watchdog: a healthy page reports at least every 30 s. If it goes quiet (the browser's renderer died but the
+  # process lives on, leaving a grey screen), restart the browser. Only after we have seen it report once,
+  # because before that the age counts from when the service started.
+  age="$(printf '%s' "$json" | sed -n 's/.*"age": *\([0-9]*\).*/\1/p')"
+  if [ -n "$age" ]; then
+    if [ "$age" -lt 60 ]; then seen_fresh=1; stale_n=0
+    elif [ "$age" -ge 150 ] && [ "$seen_fresh" = 1 ]; then
+      stale_n=$((stale_n + 1))
+      if [ "$stale_n" -ge 3 ]; then
+        log "page has not reported for ${age}s: restarting the browser"
+        [ "$current" = off ] && apply on
+        kill "$PPID" 2>/dev/null; sleep 2; kill -9 "$PPID" 2>/dev/null
+        exit 0
+      fi
+    fi
+  fi
   [ "$want" = off ] || want=on     # server unreachable or unclear: fail safe to "on"
   if [ "$method" != none ] && [ "$want" != "$current" ]; then
     apply "$want"

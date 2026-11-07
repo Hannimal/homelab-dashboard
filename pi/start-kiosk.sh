@@ -59,10 +59,16 @@ for line in sys.stdin:
 ' "$LOG"
 }
 
-for attempt in 1 2 3; do
+# Restart whenever the browser ends. Only give up after 3 quick failures in a row (a run that lasted
+# a couple of minutes counts as working), so one crash a week never ends in a dead screen.
+attempt=0
+while [ "$attempt" -lt 3 ]; do
+  attempt=$((attempt + 1))
   echo "=== $(date '+%F %T') starting kiosk (attempt $attempt)" >> "$LOG"
+  started=$SECONDS
   cage -s -- /opt/homelab-dashboard/kiosk.sh 2>&1 | logcap
   echo "=== cage exited with code ${PIPESTATUS[0]}" >> "$LOG"
+  [ $((SECONDS - started)) -ge 120 ] && attempt=0
   sleep 3
 done
 

@@ -829,6 +829,11 @@ class ScreenState:
             self.state = state
             self.stamp = time.time()
 
+    def age(self):
+        """Seconds since the page last reported (the watcher restarts the browser if this gets large)."""
+        with self.lock:
+            return int(time.time() - self.stamp)
+
     def wake(self):
         """The Pi saw a touch while the display was off: switch on now, and tell the page to restart its timers."""
         with self.lock:
@@ -1000,7 +1005,8 @@ def make_handler(collector):
                 return self.send_json({**collector.pi.snapshot(), "wifi_setup": collector.wifi.status(),
                                        "power_setup": collector.power.status()})
             if route == "/api/screen":
-                return self.send_json({"state": collector.screen.current(), "method": collector.cfg["screen"]["method"]})
+                return self.send_json({"state": collector.screen.current(), "method": collector.cfg["screen"]["method"],
+                                       "age": collector.screen.age()})
             if self.path == "/healthz":
                 self.send_response(200)
                 self.end_headers()
