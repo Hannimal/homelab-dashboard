@@ -188,7 +188,7 @@
   const W = HomelabWords;
 
   let state = null, view = "overview", selectedHost = null, openContainer = null, serverFrom = "overview";
-  let lastTouch = Date.now(), fetchError = false, touching = false;
+  let lastTouch = Date.now(), fetchError = false, touching = false, redrawDue = false, releaseTimer = 0;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const gb = (b) => b == null ? "—" : (b / 1024 ** 3).toFixed(1);
@@ -236,15 +236,20 @@
     if (v === "wifi") renderWifi();
     if (v === "power") renderPower();
     if (v === "servers") renderServers();
-    render();
+    render(true);
   }
   function openServer(name, from) { selectedHost = name; serverFrom = from; show("server"); }
 
   $("nav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.view); });
   $("back").addEventListener("click", () => show(view === "containers" ? "server" : serverFrom));
-  document.addEventListener("pointerdown", () => { lastTouch = Date.now(); touching = true; }, true);
-  // Data arriving mid-tap must not replace the button under the finger, so redraws wait for the touch to end
-  for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { lastTouch = Date.now(); setTimeout(() => { touching = false; }, 50); }, true);
+  document.addEventListener("pointerdown", () => { lastTouch = Date.now(); touching = true; clearTimeout(releaseTimer); }, true);
+  // Data arriving mid-tap must not replace the button under the finger, so those redraws wait for the touch to end.
+  // The click comes right after pointerup, still inside that wait: what it changes is drawn with render(true).
+  for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => {
+    lastTouch = Date.now();
+    clearTimeout(releaseTimer);
+    releaseTimer = setTimeout(() => { touching = false; if (redrawDue) render(); }, 50);
+  }, true);
   setInterval(() => { if (view !== "overview" && Date.now() - lastTouch > IDLE_RETURN_MS) show("overview"); }, 5000);
 
   // ---- screen sleep (schedule and idle timeout come from the "screen" block of config.json)
@@ -298,7 +303,7 @@
   });
   $("containers").addEventListener("click", (e) => {
     const t = e.target.closest("[data-name]");
-    if (t) { openContainer = openContainer === t.dataset.name ? null : t.dataset.name; render(); }
+    if (t) { openContainer = openContainer === t.dataset.name ? null : t.dataset.name; render(true); }
   });
   $("server").addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
@@ -311,6 +316,13 @@
   });
 
   // ---- rendering
+  // Replace an element's content only when it changed: rebuilding it is the slow part on a Pi without GPU drawing
+  const drawn = new WeakMap();
+  function put(el, html) {
+    if (drawn.get(el) === html) return;
+    drawn.set(el, html);
+    el.innerHTML = html;
+  }
   const host = () => state.hosts.find((h) => h.name === selectedHost);
   const level = (h) => h.paused ? "paused" : h.status;
   const has = (h, kind) => h.alerts.some((a) => a.kind === kind);
@@ -327,13 +339,13 @@
     el.style.gridAutoRows = n > 8 ? "46%" : "minmax(0, 1fr)";   // more than two rows: let the next one peek in, so it is clear the page scrolls
     el.classList.toggle("roomy", n <= 4);
     el.classList.toggle("narrow", cols === 4);
-    el.innerHTML = state.hosts.map((h) => {
+    put(el, state.hosts.map((h) => {
       const lv = level(h), line = W.headline(h), disk = h.disks && h.disks[0];
       const num = (label, v, kind) => `<span class="${has(h, kind) ? "c-warn" : ""}">${v == null ? "—" : Math.round(v) + "%"}<small>${label}</small></span>`;
       return `<button class="tile ${lv}" data-host="${esc(h.name)}"><span class="top"><span class="cut">${esc(h.name)}</span>${icon(lv, "c-" + lv)}</span>` +
         `<span class="line cut c-${lv}">${esc(line)}${h.since ? ` <span class="muted">${esc(W.since(h.since * 1000, Date.now()))}</span>` : ""}</span>` +
         (h.online ? `<span class="nums">${num("CPU", h.cpu, "cpu")}${num("Mem", h.mem_pct, "mem")}${num("Disk", disk ? disk.pct : null, "disk")}</span>` : "<span></span>") + `</button>`;
-    }).join("");
+    }).join(""));
   }
 
   function renderServer() {
@@ -343,13 +355,13 @@
     if (!h.online) {
       const text = h.paused ? "Monitoring is paused. The Pi does not check this server, and it raises no alerts."
         : `The agent at ${esc(h.address)} is not answering${h.since ? " " + W.since(h.since * 1000, Date.now()) : ""}.<br><br>Check that the server is on, that the network or VPN to it works, and that the glances-agent container is running.`;
-      el.innerHTML = `<div class="card" style="grid-column:1/-1"><div style="font-size:20px;line-height:1.5">${text}</div>${pause}</div>`;
+      put(el, `<div class="card" style="grid-column:1/-1"><div style="font-size:20px;line-height:1.5">${text}</div>${pause}</div>`);
       return;
     }
     const disks = h.disks || [], scroll = (el.querySelector(".scroll") || {}).scrollTop || 0;
     const hotDisk = (d) => h.alerts.some((a) => a.kind === "disk" && a.text.startsWith(`Disk ${d.mount} at `));
     const bad = h.alerts.filter((a) => a.kind === "container");
-    el.innerHTML = `<div class="card scroll">` + [
+    put(el, `<div class="card scroll">` + [
       meter("CPU", `${Math.round(h.cpu)}%`, h.cpu, has(h, "cpu")),
       meter("Memory", `${gb(h.mem_used)} of ${Math.round(h.mem_total / 1024 ** 3)} GB`, h.mem_pct, has(h, "mem")),
       ...disks.map((d) => meter(disks.length === 1 || d.mount === "/" ? "Disk" : `Disk ${d.mount}`, `${Math.round(d.pct)}% used`, d.pct, hotDisk(d))),
@@ -357,14 +369,14 @@
     ].join("") + `</div><div class="card"><div><div class="huge">${h.running} of ${h.total}</div><span class="muted">containers running</span>` +
       (bad.length ? `<div class="cut c-warn" style="margin-top:6px">${esc(W.alertTitle(bad[0]))}${bad.length > 1 ? ` +${bad.length - 1}` : ""}</div>` : "") + `</div>` +
       (h.uptime ? `<div class="muted">Up for ${esc(h.uptime)}</div>` : "") +
-      `<button class="btn" data-act="containers">See containers</button>${pause}</div>`;
+      `<button class="btn" data-act="containers">See containers</button>${pause}</div>`);
     el.querySelector(".scroll").scrollTop = scroll;
   }
 
   function renderContainers() {
     const h = host(), el = $("containers");
     if (!h.online || !h.containers.length) {
-      el.innerHTML = `<div class="empty ctr-none" style="grid-column:1/-1;margin-top:90px">${h.online ? "No containers on this server." : "No data from this server right now."}</div>`;
+      put(el, `<div class="empty ctr-none" style="grid-column:1/-1;margin-top:90px">${h.online ? "No containers on this server." : "No data from this server right now."}</div>`);
       return;
     }
     const bad = new Set(h.alerts.filter((a) => a.kind === "container").map((a) => W.containerAlert(a).name));
@@ -375,19 +387,19 @@
       return `<button class="ctr${isBad ? " warn" : ""}${isBad || open ? " wide" : ""}" data-name="${esc(c.name)}">` +
         `<span class="nm">${isBad ? icon("warn", "c-warn") : ""}<span class="cut">${esc(c.name)}</span></span><span class="side">${esc(side)}</span></button>`;
     };
-    el.innerHTML = [...h.containers.filter((c) => bad.has(c.name)), ...h.containers.filter((c) => !bad.has(c.name))].map(row).join("");
+    put(el, [...h.containers.filter((c) => bad.has(c.name)), ...h.containers.filter((c) => !bad.has(c.name))].map(row).join(""));
   }
 
   function renderAlerts() {
     const el = $("alerts");
-    if (!state.alerts.length) { el.innerHTML = `<div class="empty">${icon("ok", "c-ok")}<br>Nothing needs your attention.</div>`; return; }
+    if (!state.alerts.length) { put(el, `<div class="empty">${icon("ok", "c-ok")}<br>Nothing needs your attention.</div>`); return; }
     const list = [...state.alerts].sort((a, b) => (b.level === "down") - (a.level === "down"));
-    el.innerHTML = list.map((a) => {
+    put(el, list.map((a) => {
       const h = state.hosts.find((x) => x.name === a.host) || {};
       const detail = a.kind === "down" ? (h.since ? W.since(h.since * 1000, Date.now()) : "The agent is not answering") : a.kind === "container" ? "" : a.text;
       return `<button class="prob ${a.level}" data-host="${esc(a.host)}">${icon(a.level, "c-" + a.level)}` +
         `<span class="txt"><span class="h cut" style="display:block">${esc(a.host)}</span><span class="cut c-${a.level}" style="display:block">${esc(W.alertTitle(a))} ${detail ? `<span class="muted">· ${esc(detail)}</span>` : ""}</span></span>${icon("right", "muted")}</button>`;
-    }).join("");
+    }).join(""));
   }
 
   function renderHeader() {
@@ -397,13 +409,13 @@
       : view === "alerts" ? (n ? `${n} problem${n === 1 ? "" : "s"}` : "Problems") : view === "info" ? "Settings" : sum.text;
     $("title").className = "cut" + (view === "overview" && sum.level ? ` c-${sum.level}` : "");
     $("back").hidden = !h;
-    $("back").innerHTML = `${icon("left")}Back`;
-    if (view === "server") $("headRight").innerHTML = `<span class="c-${level(h)}">${esc(W.headline(h) || "All good")}</span>${icon(level(h), "c-" + level(h))}`;
-    else if (view === "containers") $("headRight").innerHTML = h.online ? `<span class="muted">${h.running} of ${h.total} running</span>` : "";
-    else $("headRight").innerHTML = `<span id="clock">${hhmm(new Date())}</span>`;
+    put($("back"), `${icon("left")}Back`);
+    if (view === "server") put($("headRight"), `<span class="c-${level(h)}">${esc(W.headline(h) || "All good")}</span>${icon(level(h), "c-" + level(h))}`);
+    else if (view === "containers") put($("headRight"), h.online ? `<span class="muted">${h.running} of ${h.total} running</span>` : "");
+    else put($("headRight"), `<span id="clock">${hhmm(new Date())}</span>`);
     const tab = view === "info" ? "info" : view === "alerts" || (h && serverFrom === "alerts") ? "alerts" : "overview";
-    $("nav").innerHTML = [["overview", "home", "Home"], ["alerts", "warn", n ? `Problems (${n})` : "Problems"], ["info", "settings", "Settings"]].map(([v, ic, label]) =>
-      `<button data-view="${v}" class="${v === tab ? "on" : ""}">${icon(ic, v === "alerts" && n ? "c-warn" : "")}${label}</button>`).join("");
+    put($("nav"), [["overview", "home", "Home"], ["alerts", "warn", n ? `Problems (${n})` : "Problems"], ["info", "settings", "Settings"]].map(([v, ic, label]) =>
+      `<button data-view="${v}" class="${v === tab ? "on" : ""}">${icon(ic, v === "alerts" && n ? "c-warn" : "")}${label}</button>`).join(""));
   }
 
   // Shown on every page: a frozen screen must never look healthy
@@ -416,9 +428,11 @@
     $("notice").hidden = !text;
   }
 
-  function render() {
+  function render(fromTap) {
     renderNotice();
-    if (!state || touching) return;
+    if (!state) return;
+    if (touching && !fromTap) { redrawDue = true; return; }
+    redrawDue = false;
     if ((view === "server" || view === "containers") && !host()) return show("overview");   // renamed or removed meanwhile
     if (FULL_VIEWS.includes(view)) return;   // drawn on touch only, so a periodic redraw never eats a keypress
     renderHeader();
@@ -454,7 +468,7 @@
 
   function renderInfo() {
     const el = $("info");
-    if (!piState) { el.innerHTML = `<div class="empty">${piError ? "Can't read the Pi's status." : "Loading…"}</div>`; return; }
+    if (!piState) { put(el, `<div class="empty">${piError ? "Can't read the Pi's status." : "Loading…"}</div>`); return; }
     const p = piState, t = p.thresholds || {};
     const fan = p.fan && [p.fan.rpm != null ? `${p.fan.rpm} rpm` : "", p.fan.pct != null ? `${p.fan.pct}%` : ""].filter(Boolean).join(" · ");
     const hw = [
@@ -468,10 +482,10 @@
     const nets = (p.network || []).map(netRow).join("") || `<div class="muted">No network interfaces found.</div>`;
     const btn = (act, ic, label, setup) => setup === "ready" ? `<button class="btn" data-act="${act}">${icon(ic)}${label}</button>` : "";
     const buttons = btn("servers", "server", "Servers", p.servers_setup) + btn("wifi", "wifi", "Wi-Fi", p.wifi_setup) + btn("power", "power", "Power", p.power_setup);
-    el.innerHTML = (buttons ? `<div class="setbtns">${buttons}</div>`
+    put(el, (buttons ? `<div class="setbtns">${buttons}</div>`
       : `<div class="card" style="flex:none">Server, Wi-Fi and power settings are off. Set "pin" in config.json to use them here.</div>`) +
       `<div class="cols"><div class="card"><h3>This Raspberry Pi</h3>${hw}</div><div class="card"><h3>Network</h3>${nets}</div></div>` +
-      `<div class="card" style="flex:none">${kv("Name", p.hostname)}${kv("Model", p.model)}${kv("System", p.os)}${kv("Up for", p.uptime)}${kv("Load", p.load1 != null ? `${p.load1} · ${p.cores} cores${p.mhz ? ` · ${p.mhz} MHz` : ""}` : null)}</div>`;
+      `<div class="card" style="flex:none">${kv("Name", p.hostname)}${kv("Model", p.model)}${kv("System", p.os)}${kv("Up for", p.uptime)}${kv("Load", p.load1 != null ? `${p.load1} · ${p.cores} cores${p.mhz ? ` · ${p.mhz} MHz` : ""}` : null)}</div>`);
   }
   $("info").addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
@@ -871,6 +885,7 @@
   const [startView, startHost] = decodeURIComponent(location.hash.slice(1)).split("=");
   // The kiosk hides the mouse pointer; /#servers is meant to be opened on a computer too
   if (startView === "servers") document.body.classList.add("pointer");
+  pollPi();   // so Settings has something to show the first time it is opened
   poll().then(() => {
     if (startHost) selectedHost = startHost;
     const needsHost = startView === "server" || startView === "containers";
