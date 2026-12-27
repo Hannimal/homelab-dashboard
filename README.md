@@ -109,7 +109,9 @@ It turns red ("Offline") when its agent stops answering. If the data stops updat
 
 ## Adding servers from the screen
 
-Install the agent on the new server first (`./install.sh server <Pi's IP>`), then on the screen: **i → Servers → PIN → Add server**. Type a name and an IP address or host name, tap **Test** to check that the agent answers, then **Save**. It appears within a few seconds. Tap a server in the list to change or remove it.
+Install the agent on the new server first (`./install.sh server <Pi's IP>`), then on the screen: **i → Servers → PIN → Add server**. Type a name and an IP address or host name, tap **Test** to check that the agent answers, then **Save**. It appears within a few seconds. Tap a server in the list to change, pause or remove it.
+
+**Pause** stops checking a server until you tap **Resume**, for example during maintenance or when a remote site is down on purpose. It stays on the overview with a grey "Paused" tag, raises no alerts and is left out of the online count. The pause survives a restart.
 
 The page needs a `pin` in `/opt/homelab-dashboard/config.json`. If you use Wi-Fi settings or the power menu you already have one. Otherwise add it by hand, digits only; no reinstall flag is needed.
 
@@ -200,6 +202,7 @@ With `"method": "auto"` it tries them in that order and remembers the one that w
 | `screen` | Sleep schedule and idle timeout for the screen, see [Turning the screen off on a timer](#turning-the-screen-off-on-a-timer). |
 | `pin` | The PIN that unlocks the on-screen controls: servers, Wi-Fi settings and the power menu (4+ characters; digits recommended). Empty means they are off. Set by `./install.sh pi --wifi` or `--power`, or edit by hand. The older name `wifi_pin` still works. |
 | `alert_confirm_samples` | How many polls in a row a problem must last before it shows (default 2, about 10 s). Stops a value hovering at a threshold from flipping the screen back and forth. Set to 1 for instant alerts. |
+| `paused` (per host) | `true` stops monitoring that server without removing it. Same as **Pause** on the Servers page. |
 | `disk_mounts` (per host) | Limit which mount points count as disks, e.g. `["/", "/host/data"]`. |
 | `listen` / `port` | Where the Pi serves the page. Set `listen` to `"0.0.0.0"` to open the dashboard from your laptop too. |
 

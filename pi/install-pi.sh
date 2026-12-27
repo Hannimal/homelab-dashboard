@@ -243,7 +243,7 @@ for _ in $(seq 1 15); do
     curl -fs "http://127.0.0.1:$PORT/api/state" | python3 -c "
 import json, sys
 for h in json.load(sys.stdin)['hosts']:
-    print('   %-12s %-16s %s' % (h['name'], h['address'], 'online' if h['online'] else 'NOT RESPONDING'))"
+    print('   %-12s %-16s %s' % (h['name'], h['address'], 'paused' if h.get('paused') else 'online' if h['online'] else 'NOT RESPONDING'))"
     echo
     echo "Done. Reboot to start the kiosk:  sudo reboot"
     echo "Settings live in $DEST/config.json (edit with: sudo nano $DEST/config.json)."

@@ -77,6 +77,8 @@
   .dot.off { background: var(--off); }
   .state.warn { color: var(--warn); background: rgba(229, 165, 75, .12); border-color: rgba(229, 165, 75, .42); }
   .state.down { color: var(--down); background: rgba(226, 104, 92, .12); border-color: rgba(226, 104, 92, .42); }
+  .state.paused { color: var(--muted); background: rgba(139, 143, 150, .10); border-color: rgba(139, 143, 150, .32); }
+  .paused .dot, .dot.paused { background: var(--off); }
   .big { font-size: 40px; font-weight: 300; line-height: 1; }
   .big small { font-size: 18px; color: var(--muted); }
   .caption { font-size: 11px; color: var(--muted); margin-top: 4px; }
@@ -332,7 +334,7 @@
   });
 
   // ---- rendering
-  const stateLabel = { ok: "Healthy", warn: "Attention", down: "Offline" };
+  const stateLabel = { ok: "Healthy", warn: "Attention", down: "Offline", paused: "Paused" };
 
   function metric(label, value, pct, hot) {
     return `<div class="metric${hot ? " hot" : ""}"><div class="row"><span>${esc(label)}</span><span>${esc(value)}</span></div>` +
@@ -351,6 +353,9 @@
                                   (i >= (Math.ceil(n / cols) - 1) * cols ? " lastrow" : "");
       const head = `<div class="top"><span class="name">${esc(h.name)}</span>` +
                    `<span class="state ${h.status}"><span class="dot"></span><span class="label">${stateLabel[h.status]}</span></span></div>`;
+      if (h.paused) {
+        return `<button class="host${pos}" data-host="${esc(h.name)}">${head}<div class="offline">Monitoring is paused.<br><span class="hint">Resume it under i › Servers.</span></div></button>`;
+      }
       if (!h.online) {
         return `<button class="host down${pos}" data-host="${esc(h.name)}">${head}<div class="offline">The agent at ${esc(h.address)} is not responding.<br><span class="hint">Check that the server is on and the glances-agent container is running.</span></div></button>`;
       }
@@ -389,12 +394,12 @@
     const pillsX = ($("headerRight").querySelector(".pills") || {}).scrollLeft || 0;
     const hosts = state.hosts;
     if (!selectedHost || !hosts.find((h) => h.name === selectedHost)) {
-      selectedHost = (hosts.find((h) => h.status !== "ok") || hosts[0] || {}).name;
+      selectedHost = (hosts.find((h) => h.status !== "ok" && !h.paused) || hosts[0] || {}).name;
     }
     $("headerRight").innerHTML = `<div class="pills">` + hosts.map((h) =>
       `<button class="pill${h.name === selectedHost ? " on" : ""}" data-host="${esc(h.name)}">${esc(h.name)}<span class="dot ${h.status === "ok" ? "" : h.status}"></span></button>`).join("") + `</div>`;
     const h = hosts.find((x) => x.name === selectedHost);
-    $("summary").textContent = h && h.online ? `${h.running} of ${h.total} running` : "Offline";
+    $("summary").textContent = h && h.online ? `${h.running} of ${h.total} running` : h && h.paused ? "Paused" : "Offline";
     $("headerRight").querySelector(".pills").scrollLeft = pillsX;
     if (pillsToSelected) {
       const on = $("headerRight").querySelector(".pill.on");
@@ -402,7 +407,7 @@
       pillsToSelected = false;
     }
     const rows = $("rows");
-    if (!h || !h.online) { rows.innerHTML = `<div class="empty">No data from ${esc(selectedHost)}.</div>`; return; }
+    if (!h || !h.online) { rows.innerHTML = `<div class="empty">${h && h.paused ? `Monitoring of ${esc(selectedHost)} is paused.` : `No data from ${esc(selectedHost)}.`}</div>`; return; }
     if (!h.containers.length) { rows.innerHTML = `<div class="empty">No containers reported on this host.</div>`; return; }
     rows.innerHTML = h.containers.map((c) => {
       const cls = c.status === "running" ? "" : (c.status === "restarting" || c.status === "dead" || c.status === "exited" || c.status === "unhealthy") ? "warn" : "off";
@@ -424,7 +429,7 @@
     const s = state.summary;
     if (view !== "containers") {
       $("headerRight").innerHTML = `<span class="clock" id="clock"></span>`; tick();
-      $("summary").textContent = `${s.online} of ${s.hosts} hosts online · ${s.running} of ${s.total} containers running`;
+      $("summary").textContent = `${s.online} of ${s.hosts} hosts online${s.paused ? ` · ${s.paused} paused` : ""} · ${s.running} of ${s.total} containers running`;
     }
     const n = state.alerts.length;
     $("alertsTab").innerHTML = n ? `Alerts <span class="count">${n}</span>` : "Alerts";
@@ -753,6 +758,15 @@
     if (await serversApi("test", formBody(), "Testing the connection…")) { srv.good = true; srv.msg = "The agent answers."; }
     renderServers();
   }
+  const srvPaused = () => (srv.list.find((h) => h.name === srv.target) || {}).paused === true;
+  async function serversPause() {   // stays on the form, so anything typed but not saved is kept
+    const pause = !srvPaused(), name = srv.target;
+    if (await serversApi("pause", { target: name, paused: pause }, pause ? "Pausing…" : "Resuming…")) {
+      srv.good = true; srv.msg = pause ? `${name} is paused. It won't be checked or raise alerts.` : `${name} is monitored again.`;
+      setTimeout(poll, 1500);
+    }
+    renderServers();
+  }
   async function serversRemove() {
     const name = srv.target;
     if (await serversApi("remove", { target: name }, "Removing…")) {
@@ -772,7 +786,7 @@
       el.innerHTML = `<div class="wtitle"><span>Servers</span><span><button class="btn" data-s="add">Add server</button>${back}</span></div>` +
         (s.msg ? note : "") +
         `<div class="wlist">${s.list.map((h, i) => `<button class="wrow" data-s="edit" data-i="${i}"><span>${esc(h.name)}</span>` +
-          `<span class="muted">${esc(h.address)}${String(h.port) === DEFAULT_PORT ? "" : ":" + esc(h.port)} ›</span></button>`).join("")}</div>`;
+          `<span class="muted">${h.paused ? "Paused · " : ""}${esc(h.address)}${String(h.port) === DEFAULT_PORT ? "" : ":" + esc(h.port)} ›</span></button>`).join("")}</div>`;
       el.querySelector(".wlist").scrollTop = scroll;
     } else if (s.step === "confirm") {
       el.innerHTML = `<div class="wtitle"><span>Remove ${esc(s.target)}?</span></div>` +
@@ -782,6 +796,7 @@
       const canRemove = s.target !== null && s.list.length > 1;
       el.innerHTML = `<div class="wtitle"><span>${s.target !== null ? `Change ${esc(s.target)}` : "Add server"}</span><span>` +
         (canRemove ? `<button class="btn danger" data-s="remove">Remove</button>` : "") +
+        (s.target !== null ? `<button class="btn" data-s="pause">${srvPaused() ? "Resume" : "Pause"}</button>` : "") +
         `<button class="btn" data-s="test">Test</button>${back}</span></div>` +
         `<div class="form">${FIELDS.map(([k, label]) => `<button data-s="field" data-f="${k}" class="${s.field === k ? "sel" : ""}">` +
           `<span class="lbl">${label}</span><span class="field">${esc(s.form[k])}</span></button>`).join("")}</div>` +
@@ -822,6 +837,7 @@
     const act = b.dataset.s, s = srv;
     if (act === "doremove") return serversRemove();
     if (act === "test") return serversTest();
+    if (act === "pause") return serversPause();
     if (act === "field") { s.field = b.dataset.f; return renderServers(); }
     s.msg = "";
     if (act === "back") {

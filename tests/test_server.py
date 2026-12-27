@@ -643,7 +643,7 @@ class ServersHttp(LocalHttpBase):
 
     def test_add_change_remove_and_survive_a_restart(self):
         status, body = self.call("add", name=" nas ", address="10.0.0.2", port=61208)
-        self.assertEqual((status, body["servers"][1]), (200, {"name": "nas", "address": "10.0.0.2", "port": 61208}))
+        self.assertEqual((status, body["servers"][1]), (200, {"name": "nas", "address": "10.0.0.2", "port": 61208, "paused": False}))
         self.assertTrue(self.collector.kick.is_set())
         self.assertEqual(self.call("update", target="a", name="a2", address="host.lan", port=8000)[0], 200)
         hosts = server.load_config(self.config, self.saved)["hosts"]
@@ -652,6 +652,16 @@ class ServersHttp(LocalHttpBase):
         self.assertEqual(self.call("remove", target="a2")[0], 200)
         self.assertEqual(self.call("remove", target="nas")[0], 400)   # the last one stays
         self.assertEqual(self.call("remove", target="gone")[0], 404)
+
+    def test_pause_and_resume(self):
+        status, body = self.call("pause", target="a", paused=True)
+        self.assertEqual((status, body["servers"][0]["paused"]), (200, True))
+        self.call("update", target="a", name="a", address="10.0.0.9", port=61208)   # an edit keeps the pause
+        self.assertIs(server.load_config(self.config, self.saved)["hosts"][0]["paused"], True)
+        self.assertFalse(self.call("pause", target="a", paused=False)[1]["servers"][0]["paused"])
+        self.assertNotIn("paused", self.collector.cfg["hosts"][0])
+        self.assertEqual(self.call("pause", target="a", paused="yes")[0], 400)
+        self.assertEqual(self.call("pause", target="gone", paused=True)[0], 404)
 
     def test_bad_input_is_refused(self):
         good = {"name": "x", "address": "10.0.0.2", "port": 61208}
@@ -813,6 +823,17 @@ class ScreenHttp(unittest.TestCase):
 
 
 class PollOnce(unittest.TestCase):
+    def test_paused_server_is_not_contacted_and_never_alerts(self):
+        c = server.Collector(cfg(alert_confirm_samples=1, hosts=[
+            {"name": "a", "address": "10.0.0.1"}, {"name": "b", "address": "10.0.0.2", "paused": True}]))
+        with mock.patch.object(server, "fetch_json", side_effect=OSError("down")) as fetch:
+            c.poll_once()
+        self.assertFalse([u for u in (call.args[0] for call in fetch.call_args_list) if "10.0.0.2" in u])
+        state = c.snapshot()
+        self.assertEqual([h["status"] for h in state["hosts"]], ["down", "paused"])
+        self.assertEqual([a["host"] for a in state["alerts"]], ["a"])
+        self.assertEqual((state["summary"]["hosts"], state["summary"]["paused"]), (1, 1))
+
     def test_demo_poll_strips_internal_keys_and_debounces(self):
         c = server.Collector(cfg(hosts=[{"name": "n", "address": "x"}] * 3), demo=True)
         c.poll_once()

@@ -215,6 +215,15 @@ def cpu_temp(sensors):
     return round(max(s["value"] for s in chosen)) if chosen else None
 
 
+def is_paused(host_cfg):
+    return host_cfg.get("paused") is True
+
+
+def paused_host(host_cfg):
+    """What the page gets for a server that is not being polled."""
+    return {"name": host_cfg["name"], "address": host_cfg["address"], "online": False, "paused": True}
+
+
 ENDPOINTS = ("cpu", "mem", "fs", "uptime", "sensors", "containers", "load")
 
 
@@ -307,6 +316,10 @@ def evaluate(host, cfg, host_cfg=None):
     """
     t = cfg["thresholds"]
     alerts = []
+    if host.get("paused"):
+        host["status"] = "paused"
+        host["alerts"] = []
+        return host
     if not host["online"]:
         host["status"] = "down"
         host["alerts"] = [{"host": host["name"], "level": "down", "key": "down", "text": "Agent not responding"}]
@@ -352,7 +365,9 @@ def debounce(hosts, streaks, confirm):
             if streaks[k] >= confirm:
                 confirmed.append(a)
         h["alerts"] = confirmed
-        if any(a["level"] == "down" for a in confirmed):
+        if h.get("paused"):
+            h["status"] = "paused"
+        elif any(a["level"] == "down" for a in confirmed):
             h["status"] = "down"
         elif confirmed or not h["online"]:
             h["status"] = "warn"
@@ -851,7 +866,7 @@ class PowerControl:
 
 
 class ServerSetup:
-    """Add, change and remove monitored servers from the screen, behind the same PIN as Wi-Fi setup."""
+    """Add, change, pause and remove monitored servers from the screen, behind the same PIN as Wi-Fi setup."""
     MAX_HOSTS = 24
     DEFAULT_PORT = 61208
 
@@ -890,11 +905,12 @@ class ServerSetup:
         if action == "test":
             _, address, port = self.validate({**body, "name": "test"})
             self.test(address, port)
-        elif action in ("add", "update", "remove"):
+        elif action in ("add", "update", "pause", "remove"):
             self.collector.edit_hosts(lambda hosts: self.edit(hosts, action, body))
         elif action != "list":
             raise ActionError(400, "Unknown action.")
-        return [{"name": h["name"], "address": h["address"], "port": h.get("port", self.DEFAULT_PORT)}
+        return [{"name": h["name"], "address": h["address"], "port": h.get("port", self.DEFAULT_PORT),
+                 "paused": is_paused(h)}
                 for h in self.collector.cfg["hosts"]]
 
     def edit(self, hosts, action, body):
@@ -908,6 +924,13 @@ class ServerSetup:
             if not others:
                 raise ActionError(400, "The last server can't be removed.")
             return others
+        if action == "pause":
+            if not isinstance(body.get("paused"), bool):
+                raise ActionError(400, "paused must be true or false.")
+            new = {k: v for k, v in target.items() if k != "paused"}
+            if body["paused"]:
+                new["paused"] = True
+            return [new if h is target else h for h in hosts]
         name, address, port = self.validate(body)
         for h in others:
             if h["name"].lower() == name.lower():
@@ -1046,10 +1069,10 @@ class Collector:
         cfg = self.cfg  # one config for the whole poll, even if a reload lands meanwhile
         hosts_cfg = cfg["hosts"]
         if self.demo:
-            hosts = [demo_host(h, i) for i, h in enumerate(hosts_cfg)]
+            hosts = [paused_host(h) if is_paused(h) else demo_host(h, i) for i, h in enumerate(hosts_cfg)]
         else:
             with ThreadPoolExecutor(max_workers=max(1, len(hosts_cfg))) as pool:
-                hosts = list(pool.map(lambda h: collect_host(h, cfg), hosts_cfg))
+                hosts = list(pool.map(lambda h: paused_host(h) if is_paused(h) else collect_host(h, cfg), hosts_cfg))
         hosts = [evaluate(h, cfg, hc) for h, hc in zip(hosts, hosts_cfg)]
         hosts = debounce(hosts, self.streaks, max(1, int(cfg["alert_confirm_samples"])))
         alerts = [{k: v for k, v in a.items() if k != "key"} for h in hosts for a in h["alerts"]]
@@ -1062,7 +1085,8 @@ class Collector:
             "config_error": self.config_error,
             "screen": {**cfg["screen"], "wake_id": self.screen.wake_id},
             "summary": {
-                "hosts": len(hosts),
+                "hosts": sum(1 for h in hosts if not h.get("paused")),
+                "paused": sum(1 for h in hosts if h.get("paused")),
                 "online": sum(1 for h in hosts if h["online"]),
                 "running": sum(h.get("running", 0) for h in hosts),
                 "total": sum(h.get("total", 0) for h in hosts),
