@@ -13,7 +13,7 @@ A small status screen for a 5" Raspberry Pi display. Each Docker server runs a G
 Nothing to compile and no pip packages: the agent is the official `nicolargo/glances` image, and the Pi side is plain Python 3 plus one HTML file.
 
 <p>
-  <img src="docs/screenshot-home.png" alt="Home: one tile per server with its main problem, CPU, memory and disk" width="49%">
+  <img src="docs/screenshot-home.png" alt="Overview: one tile per server with its main problem, CPU, memory and disk" width="49%">
   <img src="docs/screenshot-containers.png" alt="Containers of one server, problems first" width="49%">
 </p>
 <p>
@@ -93,12 +93,12 @@ If you'd rather push your local checkout straight to a machine over SSH, use `de
 
 ## Using the screen
 
-- **Home** shows one tile per server: what is wrong, in plain words, plus CPU, memory and the fullest disk. The line at the top says how many servers need attention. Up to eight servers fit on the screen; more than that scroll.
-- **Tap a server** for its own page: CPU, memory, every disk, temperature, uptime and how many containers run. **Pause monitoring** is here too (it asks for the PIN).
+- **Overview** shows one tile per server: what is wrong, in plain words, the number of problems, plus CPU, memory and the fullest disk. The strip on the left is green when all is well, amber for a problem, red when offline and grey when paused. The line at the top counts the servers in each state. Up to eight servers fit on the screen; more than that scroll.
+- **Tap a server** for its own page: CPU, memory, every disk, temperature, uptime, its current problems and how many containers run. **Pause monitoring** is here too (it asks for the PIN).
 - **See containers** on that page lists the server's containers, problems first. Tap one to see its CPU, memory and uptime.
 - **Problems** lists everything that needs attention. Tap a problem to go to its server.
 - **Settings** has the Servers, Wi-Fi and Power pages, and the status of the Pi that runs the dashboard: CPU, memory, disk, temperature, fan, under-voltage warnings, Ethernet and Wi-Fi details, model, system, uptime and load. Fan and power only appear when the Pi exposes them (Pi 4 and 5 with the official fan).
-- The screen goes back to Home after 90 seconds without a touch.
+- The screen goes back to Overview after 90 seconds without a touch.
 
 A server turns amber when any of these happen:
 
@@ -111,7 +111,7 @@ It turns red when its agent stops answering. If the data stops updating, or the 
 
 Install the agent on the new server first (`./install.sh server <Pi's IP>`), then on the screen: **Settings → Servers → PIN → Add server**. Type a name and an IP address or host name, tap **Test** to check that the agent answers, then **Save**. It appears within a few seconds. Tap a server in the list to change, pause or remove it.
 
-**Pause** stops checking a server until you tap **Resume**, for example during maintenance or when a remote site is down on purpose. It stays on the home screen, marked "Paused", raises no alerts and is left out of the online count. The pause survives a restart.
+**Pause** stops checking a server until you tap **Resume**, for example during maintenance or when a remote site is down on purpose. It stays on the overview, marked "Paused", raises no alerts and is left out of the online count. The pause survives a restart.
 
 The page needs a `pin` in `/opt/homelab-dashboard/config.json`. If you use Wi-Fi settings or the power menu you already have one. Otherwise add it by hand, digits only; no reinstall flag is needed.
 

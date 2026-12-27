@@ -6,8 +6,8 @@
 <title>Home Lab</title>
 <style>
   :root {
-    --bg: #0B0C0E; --card: #17191D; --raised: #2A2D33; --text: #F2F2F2; --muted: #A9ADB4; --line: #2A2D33;
-    --ok: #6FBF9F; --warn: #F0B45C; --off: #7A7F87; --down: #F0796C; --warn-bg: #33260F; --down-bg: #3A1A17;
+    --bg: #101113; --card: #1B1D21; --raised: #30343A; --text: #F0F1F3; --muted: #A9AFB7; --line: #30343A; --bar: #7D8E9D;
+    --ok: #74C9A8; --warn: #EFB35B; --off: #7A7F87; --down: #F47878; --warn-soft: #43341F; --down-soft: #5E2A26; --warn-line: #5F4B2D; --down-bg: #3A1A17;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -30,17 +30,29 @@
   .scroll { overflow-y: auto; scrollbar-width: none; }
   .scroll::-webkit-scrollbar { display: none; }
 
-  header { height: 68px; flex: none; padding: 0 18px; display: flex; align-items: center; gap: 14px; }
+  header { height: 56px; flex: none; padding: 0 18px; display: flex; align-items: center; gap: 14px; }
   #title { flex: 1; font-size: 25px; font-weight: 500; }
+  #title.app { flex: none; font-size: 21px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  #title.app::before { content: ""; width: 10px; height: 10px; border-radius: 5px; background: var(--off); }
+  #title.ok::before { background: var(--ok); } #title.warn::before { background: var(--warn); } #title.down::before { background: var(--down); }
+  #counts { flex: 1; min-width: 0; text-align: center; font-size: 18px; white-space: nowrap; }
+  #counts i { font-style: normal; color: var(--off); margin: 0 9px; }
   #headRight { flex: none; font-size: 22px; display: flex; align-items: center; gap: 8px; }
   #notice { flex: none; margin: 0 16px 10px; padding: 7px 14px; border-radius: 8px; background: var(--down-bg); color: var(--down); font-size: 16px; }
   main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 16px; }
   .view { display: none; flex: 1; min-height: 0; }
   .view.active { display: flex; }
-  nav { height: 66px; flex: none; margin-top: 12px; display: grid; grid-template-columns: repeat(3, 1fr); background: #131518; color: var(--muted); }
+  nav { height: 52px; flex: none; margin-top: 10px; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(3, 1fr); background: #131518; color: var(--muted); }
   nav button { display: flex; align-items: center; justify-content: center; gap: 10px; }
   nav button svg { font-size: 24px; }
-  nav button.on { color: var(--text); background: #1F2227; }
+  nav button { position: relative; }
+  nav button.on { color: var(--text); }
+  nav button.on::before { content: ""; position: absolute; top: -1px; left: 50%; width: 110px; height: 3px; margin-left: -55px; border-radius: 0 0 2px 2px; background: var(--text); }
+  /* Always an icon or a number, never colour alone */
+  .pill { flex: none; height: 28px; min-width: 28px; padding: 0 9px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); display: inline-flex;
+          align-items: center; justify-content: center; gap: 5px; font-size: 18px; font-weight: 600; }
+  .pill svg { font-size: 19px !important; stroke-width: 2.4; }
+  .pill.down { background: var(--down-soft); color: var(--down); }
   /* Pages with a keyboard or PIN pad use the whole screen and have their own Back button */
   #stage.full header, #stage.full nav, #stage.full #notice { display: none; }
 
@@ -50,45 +62,70 @@
   .btn.danger { background: var(--down-bg); color: var(--down); }
   .btn.big { height: 60px; font-size: 20px; }
 
-  /* Home: one tile per server */
+  /* Overview: one tile per server */
   #overview.active { display: grid; gap: 10px; }
-  .tile { background: var(--card); border-radius: 12px; padding: 12px 14px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
-  .tile.warn { background: var(--warn-bg); } .tile.down { background: var(--down-bg); }
-  .tile .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 22px; font-weight: 500; }
+  .tile { background: var(--card); border-radius: 12px; padding: 12px 14px; min-width: 0; display: flex; flex-direction: column; }
+  .tile { position: relative; border: 1px solid var(--line); } .tile.warn { border-color: var(--warn-line); } .tile.down { border-color: var(--down-soft); }
+  .tile::before { content: ""; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 4px; border-radius: 0 2px 2px 0; background: var(--off); }
+  .tile.ok::before { background: var(--ok); } .tile.warn::before { background: var(--warn); } .tile.down::before { background: var(--down); }
+  .tile.down { background: var(--down-bg); } .tile.paused { background: none; }
+  .tile .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 30px; font-size: 24px; font-weight: 600; }
   .tile .top svg { font-size: 26px; }
-  .tile .nums { display: flex; justify-content: space-between; font-size: 23px; }
-  .tile .nums small { display: block; font-size: 16px; color: var(--muted); }
+  .tile { padding-left: 17px; }
+  .tile .line { font-size: 17px; margin-top: 5px; }
+  .tile .nums { margin-top: auto; padding-top: 9px; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; font-size: 30px; line-height: 1.15; }
+  .tile .nums small, .unit { font-size: 16px; color: var(--muted); }
+  .tile .nums small { display: block; }
+  .tile .nums .c-warn .unit { color: inherit; }
+  .tile .bar { display: block; height: 6px; margin-top: 5px; }
+    #back { height: 44px; padding: 0 16px 0 10px; }
   .roomy .tile { padding: 16px 18px; }
-  .roomy .tile .nums { font-size: 32px; }
-  .narrow .tile { padding: 12px; }
+  .roomy .tile .line { font-size: 19px; }
+  .roomy .tile .nums { font-size: 38px; }
+  .narrow .tile { padding: 12px 10px 12px 14px; }
   .narrow .tile .top { font-size: 20px; }
   .narrow .tile .line { font-size: 16px; }
-  .narrow .tile .nums { font-size: 19px; }
+  .narrow .tile .nums { font-size: 23px; gap: 8px; }
 
   /* One server */
-  #server.active { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; }
+  #server.active { display: flex; flex-direction: column; gap: 10px; }
+  .stats { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+  .stat { background: var(--card); border-radius: 12px; padding: 10px 14px 13px; min-width: 0; }
+  .stat .cut { display: block; color: var(--muted); }
+  .stat .v { font-size: 42px; line-height: 1.15; } .stat .unit { font-size: 22px; }
+  .stat.hot .v, .stat.hot .unit { color: var(--warn); }
+  .stat .bar { height: 8px; margin: 5px 0 7px; }
+  .stat.hot .bar i { background: var(--warn); }
+  .stat .sub { font-size: 16px; }
+  .lower { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 246px; gap: 10px; }
+  .lower .list { display: flex; flex-direction: column; gap: 8px; }
+  .lower .prob { height: 60px; padding: 0 14px; gap: 14px; }
+  .lower .prob svg { font-size: 26px; } .lower .prob .h { font-size: 19px; line-height: 1.2; }
+  .side2 { display: flex; flex-direction: column; gap: 8px; }
+  .side2 .go { height: 60px; padding: 0 14px; border-radius: 12px; background: var(--raised); display: flex; align-items: center; justify-content: space-between; }
+  .side2 .go svg { font-size: 24px; }
   .card { background: var(--card); border-radius: 12px; padding: 14px 16px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
   .meter .row { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
   .meter .row span:first-child { color: var(--muted); }
   .bar { height: 10px; border-radius: 5px; background: var(--raised); overflow: hidden; }
-  .bar i { display: block; height: 10px; background: var(--muted); }
+  .bar i { display: block; height: 100%; background: var(--bar); }
+  .c-warn .bar i { background: var(--warn); }
   .meter.hot .row span:last-child { color: var(--warn); }
   .meter.hot .bar i { background: var(--warn); }
-  .huge { font-size: 36px; line-height: 1.1; }
 
   /* Containers of one server: problems full width on top, the rest in two columns */
   #containers.active { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-content: start; grid-auto-flow: dense; }
   .ctr { height: 54px; padding: 0 14px; border-radius: 10px; background: var(--card); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .ctr .side { flex: none; color: var(--muted); font-size: 17px; }
   .ctr.wide { grid-column: 1 / -1; }
-  .ctr.warn { background: var(--warn-bg); }
-  .ctr.warn .side { color: var(--warn); }
+    .ctr.warn .side { color: var(--warn); }
   .ctr .nm { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .ctr svg { font-size: 22px; }
 
   /* Problems */
   #alerts { flex-direction: column; gap: 8px; }
-  .prob { flex: none; height: 74px; padding: 0 16px; border-radius: 12px; background: var(--warn-bg); display: flex; align-items: center; gap: 16px; }
+  .prob { flex: none; height: 74px; padding: 0 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); display: flex; align-items: center; gap: 16px; }
+  .prob.warn { border-color: var(--warn-line); }
   .prob.down { background: var(--down-bg); }
   .prob svg { font-size: 30px; }
   .prob .txt { flex: 1; min-width: 0; }
@@ -157,7 +194,7 @@
   <header>
     <button class="btn" id="back" hidden></button>
     <div id="title" class="cut">Connecting…</div>
-    <div id="headRight"></div>
+    <div id="counts" hidden></div><div id="headRight"></div>
   </header>
   <div id="notice" class="cut" hidden></div>
 
@@ -327,6 +364,15 @@
   const level = (h) => h.paused ? "paused" : h.status;
   const has = (h, kind) => h.alerts.some((a) => a.kind === kind);
 
+  const pct = (v) => v == null ? "—" : v >= 99.5 ? "100" : `${Math.round(v)}<span class="unit">%</span>`;   // "100%" would not fit
+  // How a server is doing, in one mark: a tick, the number of problems, or the offline / paused icon
+  function badge(h) {
+    const lv = level(h);
+    if (lv === "warn" && h.alerts.length) return `<span class="pill">${icon("warn")}${h.alerts.length}</span>`;
+    if (lv === "down") return `<span class="pill down">${icon("down")}</span>`;
+    return icon(lv, "c-" + lv);
+  }
+
   function meter(label, value, pct, hot) {
     return `<div class="meter${hot ? " hot" : ""}"><div class="row"><span class="cut">${esc(label)}</span><span>${esc(value)}</span></div>` +
            `<div class="bar"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%"></i></div></div>`;
@@ -341,10 +387,10 @@
     el.classList.toggle("narrow", cols === 4);
     put(el, state.hosts.map((h) => {
       const lv = level(h), line = W.headline(h), disk = h.disks && h.disks[0];
-      const num = (label, v, kind) => `<span class="${has(h, kind) ? "c-warn" : ""}">${v == null ? "—" : Math.round(v) + "%"}<small>${label}</small></span>`;
-      return `<button class="tile ${lv}" data-host="${esc(h.name)}"><span class="top"><span class="cut">${esc(h.name)}</span>${icon(lv, "c-" + lv)}</span>` +
-        `<span class="line cut c-${lv}">${esc(line)}${h.since ? ` <span class="muted">${esc(W.since(h.since * 1000, Date.now()))}</span>` : ""}</span>` +
-        (h.online ? `<span class="nums">${num("CPU", h.cpu, "cpu")}${num("Mem", h.mem_pct, "mem")}${num("Disk", disk ? disk.pct : null, "disk")}</span>` : "<span></span>") + `</button>`;
+      const num = (label, v, kind) => `<span class="${has(h, kind) ? "c-warn" : ""}"><small>${label}</small>${pct(v)}<span class="bar"><i style="width:${v || 0}%"></i></span></span>`;
+      return `<button class="tile ${lv}" data-host="${esc(h.name)}"><span class="top"><span class="cut">${esc(h.name)}</span>${badge(h)}</span>` +
+        `<span class="line cut ${lv === "ok" ? "muted" : "c-" + lv}">${esc(line || "All good")}${h.since ? ` <span class="muted">${esc(W.since(h.since * 1000, Date.now()))}</span>` : ""}</span>` +
+        (h.online ? `<span class="nums">${num("CPU", h.cpu, "cpu")}${num("RAM", h.mem_pct, "mem")}${num("Disk", disk ? disk.pct : null, "disk")}</span>` : "<span></span>") + `</button>`;
     }).join(""));
   }
 
@@ -358,18 +404,24 @@
       put(el, `<div class="card" style="grid-column:1/-1"><div style="font-size:20px;line-height:1.5">${text}</div>${pause}</div>`);
       return;
     }
-    const disks = h.disks || [], scroll = (el.querySelector(".scroll") || {}).scrollTop || 0;
-    const hotDisk = (d) => h.alerts.some((a) => a.kind === "disk" && a.text.startsWith(`Disk ${d.mount} at `));
-    const bad = h.alerts.filter((a) => a.kind === "container");
-    put(el, `<div class="card scroll">` + [
-      meter("CPU", `${Math.round(h.cpu)}%`, h.cpu, has(h, "cpu")),
-      meter("Memory", `${gb(h.mem_used)} of ${Math.round(h.mem_total / 1024 ** 3)} GB`, h.mem_pct, has(h, "mem")),
-      ...disks.map((d) => meter(disks.length === 1 || d.mount === "/" ? "Disk" : `Disk ${d.mount}`, `${Math.round(d.pct)}% used`, d.pct, hotDisk(d))),
-      h.temp != null ? meter("Temperature", `${h.temp}°C`, h.temp, has(h, "temp")) : "",
-    ].join("") + `</div><div class="card"><div><div class="huge">${h.running} of ${h.total}</div><span class="muted">containers running</span>` +
-      (bad.length ? `<div class="cut c-warn" style="margin-top:6px">${esc(W.alertTitle(bad[0]))}${bad.length > 1 ? ` +${bad.length - 1}` : ""}</div>` : "") + `</div>` +
-      (h.uptime ? `<div class="muted">Up for ${esc(h.uptime)}</div>` : "") +
-      `<button class="btn" data-act="containers">See containers</button>${pause}</div>`);
+    const disks = h.disks || [], top = disks[0], scroll = (el.querySelector(".scroll") || {}).scrollTop || 0;
+    const stat = (label, v, unit, sub, hot) => `<div class="stat${hot ? " hot" : ""}"><span class="cut">${esc(label)}</span><div class="v">${v == null ? "—" : Math.round(v)}<span class="unit">${unit}</span></div>` +
+      `<div class="bar"><i style="width:${Math.max(0, Math.min(100, v || 0))}%"></i></div><span class="cut sub">${esc(sub || "")}&nbsp;</span></div>`;
+    const problem = (a) => {
+      const c = a.kind === "container", txt = `<span class="txt"><span class="h cut c-${a.level}" style="display:block">${esc(W.alertTitle(a))}</span>${c ? "" : `<span class="muted cut" style="display:block">${esc(a.text)}</span>`}</span>`;
+      return c ? `<button class="prob warn" data-act="containers">${icon("warn", "c-warn")}${txt}${icon("right", "muted")}</button>` : `<div class="prob warn">${icon("warn", "c-warn")}${txt}</div>`;
+    };
+    const others = disks.slice(1).filter((d) => !h.alerts.some((a) => a.kind === "disk" && a.text.startsWith(`Disk ${d.mount} at `)));
+    put(el, `<div class="stats">` +
+      stat("CPU", h.cpu, "%", h.cores ? `${h.cores} cores` : "", has(h, "cpu")) +
+      stat("RAM", h.mem_pct, "%", `${gb(h.mem_used)} of ${Math.round(h.mem_total / 1024 ** 3)} GB`, has(h, "mem")) +
+      (top ? stat(disks.length > 1 ? `Disk ${top.mount}` : "Disk", top.pct, "%", top.size ? `${gb(top.used)} of ${gb(top.size)} GB` : "used", has(h, "disk")) : "") +
+      (h.temp != null ? stat("Temperature", h.temp, "°C", "CPU", has(h, "temp")) : "") +
+      `</div><div class="lower"><div class="list scroll">` +
+      (h.alerts.length ? h.alerts.map(problem).join("") : `<div class="prob">${icon("ok", "c-ok")}<span class="txt">No problems on this server</span></div>`) +
+      (others.length ? `<div class="card" style="flex:none">${others.map((d) => meter(`Disk ${d.mount}`, `${Math.round(d.pct)}% used`, d.pct)).join("")}</div>` : "") +
+      `</div><div class="side2"><button class="go" data-act="containers"><span>Containers<br><span class="muted">${h.running} of ${h.total} running</span></span>${icon("right", "muted")}</button>${pause}` +
+      (h.uptime ? `<div class="muted" style="padding:4px 14px">Up for ${esc(h.uptime)}</div>` : "") + `</div></div>`);
     el.querySelector(".scroll").scrollTop = scroll;
   }
 
@@ -404,18 +456,22 @@
 
   function renderHeader() {
     const h = view === "server" || view === "containers" ? host() : null, n = state.alerts.length;
-    const sum = W.summary(state.hosts);
+    const counts = W.counts(state.hosts), worst = ["down", "warn", "ok"].find((l) => counts.some((c) => c.level === l)) || "";
     $("title").textContent = view === "server" ? h.name : view === "containers" ? `Containers on ${h.name}`
-      : view === "alerts" ? (n ? `${n} problem${n === 1 ? "" : "s"}` : "Problems") : view === "info" ? "Settings" : sum.text;
-    $("title").className = "cut" + (view === "overview" && sum.level ? ` c-${sum.level}` : "");
+      : view === "alerts" ? (n ? `${n} problem${n === 1 ? "" : "s"}` : "Problems") : view === "info" ? "Settings" : "Server monitor";
+    $("title").className = view === "overview" ? `app ${worst}` : "cut";
+    $("counts").hidden = view !== "overview";
+    put($("counts"), counts.map((c) => `<span class="c-${c.level}">${esc(c.text)}</span>`).join("<i>•</i>"));
     $("back").hidden = !h;
     put($("back"), `${icon("left")}Back`);
-    if (view === "server") put($("headRight"), `<span class="c-${level(h)}">${esc(W.headline(h) || "All good")}</span>${icon(level(h), "c-" + level(h))}`);
+    const clock = `<span id="clock">${hhmm(new Date())}</span>`;
+    if (view === "server") put($("headRight"), (h.alerts.length && h.online ? `<span class="pill">${icon("warn")}${h.alerts.length} problem${h.alerts.length === 1 ? "" : "s"}</span>`
+      : `<span class="c-${level(h)}" style="font-size:18px">${esc(W.headline(h) || "All good")}</span>`) + `<span style="margin-left:12px">${clock}</span>`);
     else if (view === "containers") put($("headRight"), h.online ? `<span class="muted">${h.running} of ${h.total} running</span>` : "");
-    else put($("headRight"), `<span id="clock">${hhmm(new Date())}</span>`);
+    else put($("headRight"), clock);
     const tab = view === "info" ? "info" : view === "alerts" || (h && serverFrom === "alerts") ? "alerts" : "overview";
-    put($("nav"), [["overview", "home", "Home"], ["alerts", "warn", n ? `Problems (${n})` : "Problems"], ["info", "settings", "Settings"]].map(([v, ic, label]) =>
-      `<button data-view="${v}" class="${v === tab ? "on" : ""}">${icon(ic, v === "alerts" && n ? "c-warn" : "")}${label}</button>`).join(""));
+    put($("nav"), [["overview", "home", "Overview"], ["alerts", "warn", "Problems"], ["info", "settings", "Settings"]].map(([v, ic, label]) =>
+      `<button data-view="${v}" class="${v === tab ? "on" : ""}">${icon(ic, v === "alerts" && n ? "c-warn" : "")}${label}${v === "alerts" && n ? `<span class="pill">${n}</span>` : ""}</button>`).join(""));
   }
 
   // Shown on every page: a frozen screen must never look healthy

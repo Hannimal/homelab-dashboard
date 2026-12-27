@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { alertTitle, containerAlert, headline, summary, since } = require("../pi/web/words.js");
+const { alertTitle, containerAlert, headline, counts, since } = require("../pi/web/words.js");
 
 const ctr = (name, status) => ({ kind: "container", level: "warn", text: `${name} is ${status}` });
 const disk = (mount = "/") => ({ kind: "disk", level: "warn", text: `Disk ${mount} at 91%` });
@@ -13,24 +13,25 @@ test("container alerts are split into name and state", () => {
   assert.equal(alertTitle({ kind: "new", text: "Something else" }), "Something else");
 });
 
-test("a tile's headline names the main problem and counts the rest", () => {
+test("a tile's headline names the main problem", () => {
   assert.equal(headline(host()), "");
   assert.equal(headline(host({ alerts: [ctr("a", "exited")] })), "1 container stopped");
   assert.equal(headline(host({ alerts: [ctr("a", "exited"), ctr("b", "dead")] })), "2 containers stopped");
   assert.equal(headline(host({ alerts: [ctr("a", "exited"), ctr("b", "restarting")] })), "2 containers need a look");
-  assert.equal(headline(host({ alerts: [disk(), disk("/data"), ctr("a", "restarting")] })), "Disk almost full +1");
+  assert.equal(headline(host({ alerts: [disk(), disk("/data"), ctr("a", "restarting")] })), "Disk almost full");
   assert.equal(headline(host({ online: false, status: "warn" })), "Not responding");
   assert.equal(headline(host({ online: false, status: "down" })), "Offline");
   assert.equal(headline(host({ online: false, status: "paused", paused: true })), "Paused");
 });
 
-test("the summary leaves paused servers out", () => {
+test("the overview counts every server once, by state", () => {
   const ok = host(), warn = host({ status: "warn" }), down = host({ status: "down" }), paused = host({ status: "paused", paused: true });
-  assert.deepEqual(summary([ok, ok]), { level: "ok", text: "All 2 servers are fine" });
-  assert.deepEqual(summary([ok, warn, paused]), { level: "warn", text: "1 of 2 servers needs attention · 1 paused" });
-  assert.equal(summary([ok, warn, down]).level, "down");
-  assert.equal(summary([ok]).text, "Your server is fine");
-  assert.equal(summary([paused]).text, "All servers are paused");
+  const text = (hosts) => counts(hosts).map((c) => c.text).join(", ");
+  assert.equal(text([ok, ok]), "2 healthy");
+  assert.equal(text([ok, warn]), "1 healthy, 1 needs attention");
+  assert.equal(text([paused, down, warn, ok, warn]), "1 healthy, 2 need attention, 1 offline, 1 paused");
+  assert.deepEqual(counts([down]), [{ level: "down", text: "1 offline" }]);
+  assert.deepEqual(counts([]), []);
 });
 
 test("since shows a time today and a date after a day", () => {

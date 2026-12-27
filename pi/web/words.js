@@ -31,19 +31,19 @@
       const same = bad.every((s) => s === bad[0]);
       parts.push(same ? `${plural(bad.length, "container")} ${bad[0].toLowerCase()}` : `${bad.length} containers need a look`);
     }
-    return parts.length > 1 ? `${parts[0]} +${parts.length - 1}` : parts[0] || "";
+    return parts[0] || "";   // the number of problems is shown next to it
   }
 
-  // The sentence at the top of the home screen
-  function summary(hosts) {
-    const active = hosts.filter((h) => !h.paused), bad = active.filter((h) => h.status !== "ok");
-    const paused = hosts.length - active.length, extra = paused ? ` · ${paused} paused` : "";
-    if (!active.length) return { level: "", text: "All servers are paused" };
-    if (bad.length) {
-      const text = active.length === 1 ? "Your server needs attention" : `${bad.length} of ${active.length} servers need${bad.length === 1 ? "s" : ""} attention`;
-      return { level: bad.some((h) => h.status === "down") ? "down" : "warn", text: text + extra };
-    }
-    return { level: "ok", text: (active.length === 1 ? "Your server is fine" : `All ${active.length} servers are fine`) + extra };
+  // The line at the top of the overview: one count per state that occurs, every server counted once
+  function counts(hosts) {
+    const n = (test) => hosts.filter(test).length;
+    const warn = n((h) => !h.paused && h.status !== "ok" && h.status !== "down");
+    return [
+      { level: "ok", n: n((h) => !h.paused && h.status === "ok"), text: "healthy" },
+      { level: "warn", n: warn, text: warn === 1 ? "needs attention" : "need attention" },
+      { level: "down", n: n((h) => !h.paused && h.status === "down"), text: "offline" },
+      { level: "paused", n: n((h) => h.paused), text: "paused" },
+    ].filter((c) => c.n).map((c) => ({ level: c.level, text: `${c.n} ${c.text}` }));
   }
 
   // "since 14:02", or "since 26 Dec" once it is more than a day ago. Times are in milliseconds.
@@ -54,7 +54,7 @@
     return `since ${d.getDate()} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]}`;
   }
 
-  const api = { containerStatus, containerAlert, alertTitle, headline, summary, since };
+  const api = { containerStatus, containerAlert, alertTitle, headline, counts, since };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.HomelabWords = api;
 })(this);
