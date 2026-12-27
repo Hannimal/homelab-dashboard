@@ -1,5 +1,6 @@
 # Local settings with your IPs - keep config.example.json in git instead
 pi/config.json
+pi/servers.json
 
 # Python
 __pycache__/

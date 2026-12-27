@@ -15,6 +15,7 @@ Standard library only - no pip installs needed.
 import argparse
 import glob
 import hmac
+import http.client
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -55,7 +57,7 @@ log = logging.getLogger("homelab")
 
 # --------------------------------------------------------------------------- helpers
 
-def load_config(path):
+def load_config(path, servers_path=None):
     cfg = json.loads(json.dumps(DEFAULTS))  # deep copy
     with open(path, encoding="utf-8") as f:
         user = json.load(f)
@@ -66,8 +68,50 @@ def load_config(path):
             cfg[k] = v
     if not cfg["hosts"]:
         raise SystemExit(f"No hosts defined in {path}")
+    cfg["config_hosts"] = cfg["hosts"]   # as written in config.json, before the edits made on the screen
+    cfg["hosts"] = merge_hosts(cfg["hosts"], load_servers(servers_path))
     check_screen(cfg["screen"])
     return cfg
+
+
+def load_servers(path):
+    """What the Servers page saved: {"base": hosts in config.json at that moment, "hosts": the result}, or None."""
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+        if saved["hosts"] and all(h["name"] and h["address"] for h in saved["base"] + saved["hosts"]):
+            return saved
+        raise ValueError("incomplete server list")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log.error("Ignoring %s, using the servers in config.json: %s", path, e)
+        return None
+
+
+def save_servers(path, base, hosts):
+    """Replace the file in one step, so a power cut can't leave half a server list behind."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"base": base, "hosts": hosts}, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def merge_hosts(config_hosts, saved):
+    """The servers saved on the screen, plus anything changed in config.json since then.
+
+    config.json is read-only for the service, so the screen's edits live in their own file. Both stay
+    editable: only entries that differ from the saved "base" count as edits made in config.json.
+    """
+    if not saved:
+        return config_hosts
+    base = {h["name"]: h for h in saved["base"]}
+    now = {h["name"]: h for h in config_hosts}
+    changed = {n: h for n, h in now.items() if base.get(n) != h}
+    out = [changed.pop(h["name"], h) for h in saved["hosts"] if h["name"] in now or h["name"] not in base]
+    return out + list(changed.values()) or config_hosts
 
 
 SCREEN_METHODS = ("auto", "none", "wlr-randr", "backlight", "x11", "vcgencmd")
@@ -806,6 +850,91 @@ class PowerControl:
             raise ActionError(502, msg)
 
 
+class ServerSetup:
+    """Add, change and remove monitored servers from the screen, behind the same PIN as Wi-Fi setup."""
+    MAX_HOSTS = 24
+    DEFAULT_PORT = 61208
+
+    def __init__(self, collector, gate):
+        self.collector = collector
+        self.gate = gate
+
+    def status(self):
+        return "ready" if self.gate.configured_pin() else "no_pin"
+
+    @classmethod
+    def validate(cls, body):
+        """The cleaned (name, address, port) from a request."""
+        name, address, port = body.get("name"), body.get("address"), body.get("port", cls.DEFAULT_PORT)
+        name = name.strip() if isinstance(name, str) else ""
+        address = address.strip() if isinstance(address, str) else ""
+        if not 1 <= len(name) <= 32 or not name.isprintable():
+            raise ActionError(400, "The name must be 1 to 32 characters.")
+        # Letters, digits, dots and dashes only: the address becomes part of a URL
+        if len(address) > 253 or not re.fullmatch(r"[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?", address):
+            raise ActionError(400, "The address must be an IP like 192.168.1.14 or a host name.")
+        if re.fullmatch(r"[\d.]+", address):
+            parts = address.split(".")
+            if len(parts) != 4 or not all(p and len(p) <= 3 and int(p) <= 255 for p in parts):
+                raise ActionError(400, "That IP address is not complete or not valid.")
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ActionError(400, "The port must be between 1 and 65535.")
+        return name, address, port
+
+    def run(self, body):
+        """Carry out one action and return the resulting server list."""
+        if self.status() != "ready":
+            raise ActionError(503, "Server settings are not enabled.")
+        self.gate.check(body.get("pin"))
+        action = body.get("action")
+        if action == "test":
+            _, address, port = self.validate({**body, "name": "test"})
+            self.test(address, port)
+        elif action in ("add", "update", "remove"):
+            self.collector.edit_hosts(lambda hosts: self.edit(hosts, action, body))
+        elif action != "list":
+            raise ActionError(400, "Unknown action.")
+        return [{"name": h["name"], "address": h["address"], "port": h.get("port", self.DEFAULT_PORT)}
+                for h in self.collector.cfg["hosts"]]
+
+    def edit(self, hosts, action, body):
+        target = None
+        if action != "add":
+            target = next((h for h in hosts if h["name"] == body.get("target")), None)
+            if target is None:
+                raise ActionError(404, "That server is no longer in the list.")
+        others = [h for h in hosts if h is not target]
+        if action == "remove":
+            if not others:
+                raise ActionError(400, "The last server can't be removed.")
+            return others
+        name, address, port = self.validate(body)
+        for h in others:
+            if h["name"].lower() == name.lower():
+                raise ActionError(409, f"There is already a server called {h['name']}.")
+            if (h["address"], h.get("port", self.DEFAULT_PORT)) == (address, port):
+                raise ActionError(409, f"{h['name']} already uses that address.")
+        if target is None and len(hosts) >= self.MAX_HOSTS:
+            raise ActionError(400, f"{self.MAX_HOSTS} servers is the limit.")
+        # Keep per-server settings that only config.json offers (disk_mounts, expected_stopped)
+        new = {**(target or {}), "name": name, "address": address, "port": port}
+        if port == self.DEFAULT_PORT:
+            del new["port"]
+        return [new if h is target else h for h in hosts] if target else hosts + [new]
+
+    def test(self, address, port):
+        if self.collector.demo:
+            return
+        try:
+            data = fetch_json(f"http://{address}:{port}/api/4/mem", self.collector.cfg["timeout_seconds"])
+        except (urllib.error.HTTPError, http.client.HTTPException, ValueError):
+            data = None
+        except OSError:
+            raise ActionError(502, f"No answer from {address}:{port}. Is the agent installed there?")
+        if not isinstance(data, dict) or "percent" not in data:
+            raise ActionError(502, f"{address}:{port} answers, but it is not a Glances agent.")
+
+
 class ScreenState:
     """Whether the dashboard page says the screen is asleep.
 
@@ -848,8 +977,11 @@ class ScreenState:
 
 
 class Collector:
-    def __init__(self, cfg, demo=False, config_path=None):
+    def __init__(self, cfg, demo=False, config_path=None, servers_path=None):
         self.cfg = cfg
+        self.servers_path = servers_path
+        self.cfg_lock = threading.Lock()   # held while the config is replaced
+        self.kick = threading.Event()      # set to poll right away instead of waiting for the next turn
         self.demo = demo
         self.config_path = config_path
         self.config_mtime = os.path.getmtime(config_path) if config_path else None
@@ -859,11 +991,30 @@ class Collector:
         gate = PinGate(lambda: self.cfg, demo=demo)
         self.wifi = WifiSetup(lambda: self.cfg, demo=demo, gate=gate)
         self.power = PowerControl(gate, demo=demo)
+        self.servers = ServerSetup(self, gate)
         self.screen = ScreenState()
         self.lock = threading.Lock()
         self.state = {"hosts": [], "alerts": [], "updated": None}
 
+    def edit_hosts(self, change):
+        """Save and apply `change(current hosts) -> new hosts`."""
+        with self.cfg_lock:
+            hosts = change(self.cfg["hosts"])
+            if self.servers_path:
+                try:
+                    save_servers(self.servers_path, self.cfg["config_hosts"], hosts)
+                except OSError as e:
+                    log.error("Can't write %s: %s", self.servers_path, e)
+                    raise ActionError(500, "Can't save the server list. Re-run install.sh pi on the Pi.")
+            self.cfg = {**self.cfg, "hosts": hosts}
+        log.info("Servers changed on the screen: %s", ", ".join(f"{h['name']}={h['address']}" for h in hosts))
+        self.kick.set()
+
     def reload_config_if_changed(self):
+        with self.cfg_lock:
+            self._reload_config()
+
+    def _reload_config(self):
         """Pick up edits to config.json without a restart (listen/port still need one)."""
         if not self.config_path:
             return
@@ -876,7 +1027,7 @@ class Collector:
             return
         self.config_mtime = mtime
         try:
-            new = load_config(self.config_path)
+            new = load_config(self.config_path, self.servers_path)
         except (ValueError, SystemExit) as e:
             # Keep running on the last good config and say why on the screen
             self.config_error = f"config.json not applied: {e}"
@@ -927,7 +1078,8 @@ class Collector:
                 self.poll_once()
             except Exception:
                 log.exception("Polling failed")
-            time.sleep(max(0.5, self.cfg["poll_seconds"] - (time.time() - start)))
+            self.kick.wait(max(0.5, self.cfg["poll_seconds"] - (time.time() - start)))
+            self.kick.clear()
 
     def snapshot(self):
         with self.lock:
@@ -1003,7 +1155,8 @@ def make_handler(collector):
                 return self.send_json(collector.snapshot())
             if route == "/api/pi":
                 return self.send_json({**collector.pi.snapshot(), "wifi_setup": collector.wifi.status(),
-                                       "power_setup": collector.power.status()})
+                                       "power_setup": collector.power.status(),
+                                       "servers_setup": collector.servers.status()})
             if route == "/api/screen":
                 return self.send_json({"state": collector.screen.current(), "method": collector.cfg["screen"]["method"],
                                        "age": collector.screen.age()})
@@ -1036,7 +1189,8 @@ def make_handler(collector):
 
         def do_POST(self):
             route = self.path.split("?")[0]
-            if route not in ("/api/wifi/scan", "/api/wifi/connect", "/api/screen", "/api/screen/wake", "/api/power"):
+            if route not in ("/api/wifi/scan", "/api/wifi/connect", "/api/screen", "/api/screen/wake", "/api/power",
+                             "/api/servers"):
                 return self.send_json({"error": "Not found."}, 404)
             if not self.local_request():
                 return self.send_json({"error": "This only works on the Pi's own screen."}, 403)
@@ -1055,6 +1209,11 @@ def make_handler(collector):
                 try:
                     collector.power.run(body.get("pin"), body.get("action"))
                     return self.send_json({"ok": True})
+                except ActionError as e:
+                    return self.send_json({"error": e.message}, e.status)
+            if route == "/api/servers":
+                try:
+                    return self.send_json({"servers": collector.servers.run(body)})
                 except ActionError as e:
                     return self.send_json({"error": e.message}, e.status)
             wifi = collector.wifi
@@ -1077,11 +1236,15 @@ def main():
     ap = argparse.ArgumentParser(description="Home lab dashboard aggregator")
     ap.add_argument("--config", default=os.path.join(BASE_DIR, "config.json"))
     ap.add_argument("--demo", action="store_true", help="serve fake data")
+    ap.add_argument("--servers", help="where the Servers page saves its list "
+                    "(default: servers.json in systemd's state directory, else next to the config)")
     args = ap.parse_args()
+    state_dir = os.environ.get("STATE_DIRECTORY") or os.path.dirname(os.path.abspath(args.config))
+    servers_path = args.servers or os.path.join(state_dir, "servers.json")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    cfg = load_config(args.config)
-    collector = Collector(cfg, demo=args.demo, config_path=args.config)
+    cfg = load_config(args.config, servers_path)
+    collector = Collector(cfg, demo=args.demo, config_path=args.config, servers_path=servers_path)
     collector.poll_once()
     threading.Thread(target=collector.run, daemon=True).start()
 

@@ -152,6 +152,7 @@ ExecStart=/usr/bin/python3 $DEST/server.py --config $DEST/config.json$DEMO_FLAG
 Restart=always
 RestartSec=5
 $RUN_AS
+StateDirectory=homelab-dashboard
 ProtectSystem=strict
 ProtectHome=yes
 NoNewPrivileges=yes
@@ -246,6 +247,7 @@ for h in json.load(sys.stdin)['hosts']:
     echo
     echo "Done. Reboot to start the kiosk:  sudo reboot"
     echo "Settings live in $DEST/config.json (edit with: sudo nano $DEST/config.json)."
+    echo "You can also add servers on the screen: i > Servers (needs a \"pin\" in that file)."
     echo "Changes apply within a few seconds; the copy in this folder is only used when you re-run the installer."
     exit 0
   fi

@@ -93,7 +93,7 @@ If you'd rather push your local checkout straight to a machine over SSH, use `de
 
 ## Using the screen
 
-- **Overview** shows one column per server with CPU, memory, the fullest disk, container count and CPU temperature. Tap a server to see its containers.
+- **Overview** shows one column per server with CPU, memory, the fullest disk, container count and CPU temperature. Tap a server to see its containers. With five or more servers the columns become two rows of smaller cards; more than eight scroll.
 - **Containers** lists every container on the selected server, with problems at the top. Tap the server names at the top to switch.
 - **Alerts** lists everything that needs attention.
 - **The round "i" button** next to the clock opens the Pi's own status: CPU (with clock speed), memory, disk, temperature, fan, power or under-voltage warnings, Ethernet link and speed, Wi-Fi network, signal and bit rate, IP addresses, model, OS, uptime and load. Tap it again to go back. It reads the Pi that runs the dashboard, not your servers. Fan and power only appear when the Pi exposes them (Pi 4 and 5 with the official fan).
@@ -106,6 +106,21 @@ A server turns amber ("Attention") when any of these happen:
 - A container is exited, restarting or dead.
 
 It turns red ("Offline") when its agent stops answering. If the data stops updating, or the Pi service can't be reached, a red "stale" or "service unreachable" note appears next to the title on every screen.
+
+## Adding servers from the screen
+
+Install the agent on the new server first (`./install.sh server <Pi's IP>`), then on the screen: **i → Servers → PIN → Add server**. Type a name and an IP address or host name, tap **Test** to check that the agent answers, then **Save**. It appears within a few seconds. Tap a server in the list to change or remove it.
+
+The page needs a `pin` in `/opt/homelab-dashboard/config.json`. If you use Wi-Fi settings or the power menu you already have one. Otherwise add it by hand, digits only; no reinstall flag is needed.
+
+**From your computer.** The page only answers the Pi itself, so open it through an SSH tunnel and use your own keyboard:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 you@192.168.1.50
+# then open http://localhost:8080/#servers
+```
+
+The service can't write to `config.json`, so these changes are saved in `/var/lib/homelab-dashboard/servers.json`. You can still edit `hosts` in `config.json`: whatever you change there is applied on top of the saved list. To go back to `config.json` alone, delete `servers.json` and restart the service.
 
 ## Changing Wi-Fi from the screen
 
@@ -178,12 +193,12 @@ With `"method": "auto"` it tries them in that order and remembers the one that w
 
 | Key | What it does |
 | --- | --- |
-| `hosts` | Name and IP of each server. Add a 4th server here and the layout adapts. |
+| `hosts` | Name and IP of each server. You can also [add them on the screen](#adding-servers-from-the-screen). |
 | `thresholds` | Warning levels for CPU %, memory %, disk % and temperature °C. |
 | `hide_containers` | Containers never shown (the agent itself by default). |
 | `expected_stopped` | Containers that are allowed to be stopped, such as one-shot backup jobs, so they don't raise alerts. Also accepted inside a single host entry (`"expected_stopped": ["backup"]`) to apply to that host only. |
 | `screen` | Sleep schedule and idle timeout for the screen, see [Turning the screen off on a timer](#turning-the-screen-off-on-a-timer). |
-| `pin` | The PIN that unlocks the on-screen controls: Wi-Fi settings and the power menu (4+ characters; digits recommended). Empty means they are off. Set by `./install.sh pi --wifi` or `--power`, or edit by hand. The older name `wifi_pin` still works. |
+| `pin` | The PIN that unlocks the on-screen controls: servers, Wi-Fi settings and the power menu (4+ characters; digits recommended). Empty means they are off. Set by `./install.sh pi --wifi` or `--power`, or edit by hand. The older name `wifi_pin` still works. |
 | `alert_confirm_samples` | How many polls in a row a problem must last before it shows (default 2, about 10 s). Stops a value hovering at a threshold from flipping the screen back and forth. Set to 1 for instant alerts. |
 | `disk_mounts` (per host) | Limit which mount points count as disks, e.g. `["/", "/host/data"]`. |
 | `listen` / `port` | Where the Pi serves the page. Set `listen` to `"0.0.0.0"` to open the dashboard from your laptop too. |
@@ -229,7 +244,8 @@ This project is meant for a **trusted home network**. What that means in practic
 | Aggregator service | Polls the agents over plain HTTP | Runs as a throwaway user (`DynamicUser`) with no capabilities, a read-only filesystem, a private `/tmp` and only IP, local and netlink sockets allowed (netlink is how it reads network and Wi-Fi status). |
 | Screen sleep (`POST /api/screen`) | Lets the page tell the Pi to switch the display off. Worst case someone blanks your screen | Only accepts requests from the Pi itself, same checks as Wi-Fi setup. `screen-power.sh` runs a fixed list of display commands and never anything it receives over the network. A stale or unreachable state means "on". |
 | Power menu (opt-in, `--power`) | Can **reboot or power off the Pi** and restart the dashboard service. Worst case someone with the PIN switches it off | Same protections as Wi-Fi setup: off until a PIN is set, only requests from the Pi itself, shared lockout after five wrong PINs, and a confirm step on screen. The commands are a fixed list (`systemctl reboot`, `poweroff`, `restart` of its own unit), nothing from a request is ever put on a command line, and a polkit rule lets only the service user do exactly these things. Each use is logged to the journal. |
-| Wi-Fi changes (opt-in, `--wifi`) | The only part that can **change** anything. Anyone who gets past it could join the Pi to another network | Disabled until you set a PIN. Only accepts requests that come from the Pi itself (loopback address, matching `Host` and `Origin`, JSON only), so other machines on the LAN and DNS-rebinding web pages are refused even if you set `listen` to `0.0.0.0`. PIN is compared in constant time, with a one-minute lockout after five wrong tries. The password goes to NetworkManager on stdin, never on a command line, and is never logged. The service then runs as a fixed user that polkit lets scan and join networks (four NetworkManager actions, nothing else); the PIN is stored in plain text in `config.json`. |
+| Server list (`POST /api/servers`) | Changes which addresses the Pi polls. Worst case someone with the PIN hides a server or points the Pi at another address | Same protections as Wi-Fi setup: off until a PIN is set, only requests from the Pi itself, shared lockout. Addresses are limited to host names and IPv4. The list is saved in the service's own state folder; `config.json` stays read-only to it. |
+| Wi-Fi changes (opt-in, `--wifi`) | Can change the Pi's network. Anyone who gets past it could join the Pi to another network | Disabled until you set a PIN. Only accepts requests that come from the Pi itself (loopback address, matching `Host` and `Origin`, JSON only), so other machines on the LAN and DNS-rebinding web pages are refused even if you set `listen` to `0.0.0.0`. PIN is compared in constant time, with a one-minute lockout after five wrong tries. The password goes to NetworkManager on stdin, never on a command line, and is never logged. The service then runs as a fixed user that polkit lets scan and join networks (four NetworkManager actions, nothing else); the PIN is stored in plain text in `config.json`. |
 | `install.sh` | Runs repository code with `sudo` | Read it before running, pin `REPO_REF` to a release tag, or review changes after `git pull`. Tokens are never written into the clone's remote URL. |
 
 What is **not** in this repo: no credentials, tokens or keys of any kind. Your real `pi/config.json` (which holds your server IPs) is git-ignored. Only `config.example.json` with placeholder addresses is tracked.
@@ -285,7 +301,7 @@ shellcheck -S warning deploy.sh install.sh pi/*.sh servers/*.sh
 ## Uninstall
 
 - **Server:** `cd /opt/homelab-agent && sudo docker compose down && sudo rm -rf /opt/homelab-agent`
-- **Pi:** `sudo systemctl disable --now homelab-dashboard && sudo rm -rf /opt/homelab-dashboard /etc/systemd/system/homelab-dashboard.service`, then remove the "homelab-dashboard kiosk" block from `~/.profile` (Lite) or the `kiosk.sh` line from `~/.config/labwc/autostart` (desktop).
+- **Pi:** `sudo systemctl disable --now homelab-dashboard && sudo rm -rf /opt/homelab-dashboard /var/lib/homelab-dashboard /var/lib/private/homelab-dashboard /etc/systemd/system/homelab-dashboard.service`, then remove the "homelab-dashboard kiosk" block from `~/.profile` (Lite) or the `kiosk.sh` line from `~/.config/labwc/autostart` (desktop).
 
 ## License
 

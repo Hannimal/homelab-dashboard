@@ -608,6 +608,87 @@ class PowerHttp(LocalHttpBase):
             self.assertEqual(json.loads(r.read())["power_setup"], "ready")
 
 
+class MergeHosts(unittest.TestCase):
+    A, B, C = ({"name": n, "address": f"10.0.0.{i}"} for i, n in enumerate("abc", 1))
+
+    def test_saved_list_wins_until_config_changes(self):
+        saved = {"base": [self.A, self.B], "hosts": [self.A, self.C]}   # b removed, c added on the screen
+        self.assertEqual(server.merge_hosts([self.A, self.B], saved), [self.A, self.C])
+        self.assertEqual(server.merge_hosts([self.A], None), [self.A])
+
+    def test_later_config_edits_are_added_to_the_saved_list(self):
+        saved = {"base": [self.A, self.B], "hosts": [self.A, self.B, self.C]}
+        moved, d = {**self.A, "address": "10.0.0.99"}, {"name": "d", "address": "10.0.0.4"}
+        self.assertEqual(server.merge_hosts([moved, d], saved), [moved, self.C, d])
+
+    def test_never_ends_up_empty(self):
+        saved = {"base": [self.A, self.B], "hosts": [self.B]}
+        self.assertEqual(server.merge_hosts([self.A], saved), [self.A])
+
+
+class ServersHttp(LocalHttpBase):
+    def setUp(self):
+        import json, tempfile
+        super().setUp()
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.config, self.saved = os.path.join(d.name, "config.json"), os.path.join(d.name, "servers.json")
+        with open(self.config, "w") as f:
+            json.dump({"pin": "4321", "hosts": [{"name": "a", "address": "10.0.0.1", "disk_mounts": ["/"]}]}, f)
+        self.collector.cfg = server.load_config(self.config, self.saved)
+        self.collector.servers_path = self.saved
+
+    def call(self, action, **body):
+        return self.post(self.base, "/api/servers", {"pin": "4321", "action": action, **body})
+
+    def test_add_change_remove_and_survive_a_restart(self):
+        status, body = self.call("add", name=" nas ", address="10.0.0.2", port=61208)
+        self.assertEqual((status, body["servers"][1]), (200, {"name": "nas", "address": "10.0.0.2", "port": 61208}))
+        self.assertTrue(self.collector.kick.is_set())
+        self.assertEqual(self.call("update", target="a", name="a2", address="host.lan", port=8000)[0], 200)
+        hosts = server.load_config(self.config, self.saved)["hosts"]
+        self.assertEqual(hosts, [{"name": "a2", "address": "host.lan", "port": 8000, "disk_mounts": ["/"]},
+                                 {"name": "nas", "address": "10.0.0.2"}])
+        self.assertEqual(self.call("remove", target="a2")[0], 200)
+        self.assertEqual(self.call("remove", target="nas")[0], 400)   # the last one stays
+        self.assertEqual(self.call("remove", target="gone")[0], 404)
+
+    def test_bad_input_is_refused(self):
+        good = {"name": "x", "address": "10.0.0.2", "port": 61208}
+        for over in ({"name": ""}, {"name": "x" * 33}, {"name": 5}, {"address": ""}, {"address": "10.0.0"},
+                     {"address": "10.0.0.256"}, {"address": "h/../x"}, {"address": "u@h"}, {"address": "h:1"},
+                     {"port": 0}, {"port": 65536}, {"port": "80"}, {"port": True}, {"port": None}):
+            self.assertEqual(self.call("add", **{**good, **over})[0], 400, over)
+        self.assertEqual(self.call("add", **{**good, "name": "A"})[0], 409)
+        self.assertEqual(self.call("add", **{**good, "address": "10.0.0.1"})[0], 409)
+        self.assertEqual(self.call("explode")[0], 400)
+        self.assertFalse(os.path.exists(self.saved))
+
+    def test_needs_the_pin_and_the_pi_itself(self):
+        self.assertEqual(self.post(self.base, "/api/servers", {"pin": "0000", "action": "list"})[0], 403)
+        self.assertEqual(self.post(self.base, "/api/servers", {"pin": "4321", "action": "list"},
+                                   headers={"Host": "attacker.example"})[0], 403)
+
+    def test_failed_save_changes_nothing(self):
+        with mock.patch.object(server, "save_servers", side_effect=PermissionError("read-only")), \
+                self.assertLogs("homelab", "ERROR"):
+            self.assertEqual(self.call("add", name="x", address="10.0.0.2")[0], 500)
+        self.assertEqual(len(self.collector.cfg["hosts"]), 1)
+
+    def test_damaged_file_falls_back_to_config(self):
+        with open(self.saved, "w") as f:
+            f.write('{"hosts": ')
+        with self.assertLogs("homelab", "ERROR"):
+            self.assertEqual(len(server.load_config(self.config, self.saved)["hosts"]), 1)
+
+    def test_connection_test(self):
+        import urllib.error
+        self.collector.demo = False
+        for result, code in (({"percent": 5}, 200), ({"x": 1}, 502), (urllib.error.URLError("refused"), 502), (ValueError(), 502)):
+            with mock.patch.object(server, "fetch_json", side_effect=[result]):
+                self.assertEqual(self.call("test", address="10.0.0.2", port=61208)[0], code)
+
+
 class ScreenConfig(unittest.TestCase):
     def screen(self, **over):
         s = dict(server.DEFAULTS["screen"])
