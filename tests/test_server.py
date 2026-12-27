@@ -823,6 +823,22 @@ class ScreenHttp(unittest.TestCase):
 
 
 class PollOnce(unittest.TestCase):
+    def test_offline_since_and_alert_kind(self):
+        c = server.Collector(cfg(alert_confirm_samples=1))
+        up = {**host(), "running": 0, "total": 0}
+        down = {"name": "a", "address": "10.0.0.1", "online": False}
+        def poll(result, now):
+            with mock.patch.object(server, "collect_host", return_value=copy.deepcopy(result)), \
+                    mock.patch.object(server.time, "time", return_value=now):
+                c.poll_once()
+            return c.snapshot()["hosts"][0]
+        self.assertNotIn("since", poll(down, 100))   # never seen online: we don't know since when
+        poll(up, 200)
+        self.assertEqual(poll(down, 300)["since"], 300)
+        again = poll(down, 400)
+        self.assertEqual((again["since"], again["alerts"][0]["kind"]), (300, "down"))
+        self.assertNotIn("since", poll(up, 500))
+
     def test_paused_server_is_not_contacted_and_never_alerts(self):
         c = server.Collector(cfg(alert_confirm_samples=1, hosts=[
             {"name": "a", "address": "10.0.0.1"}, {"name": "b", "address": "10.0.0.2", "paused": True}]))

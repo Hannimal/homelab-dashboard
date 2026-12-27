@@ -1010,6 +1010,7 @@ class Collector:
         self.config_mtime = os.path.getmtime(config_path) if config_path else None
         self.config_error = None
         self.streaks = {}
+        self.offline_since = {}   # server name -> when it went offline (None while online)
         self.pi = PiInfo(lambda: self.cfg["thresholds"], demo=demo)
         gate = PinGate(lambda: self.cfg, demo=demo)
         self.wifi = WifiSetup(lambda: self.cfg, demo=demo, gate=gate)
@@ -1063,6 +1064,17 @@ class Collector:
         self.config_error = None
         log.info("Reloaded config: %s", ", ".join(f"{h['name']}={h['address']}" for h in new["hosts"]))
 
+    def mark_offline_since(self, hosts):
+        """Add "since" (when it stopped answering) to offline servers that were seen online before."""
+        now = time.time()
+        seen = {}
+        for h in hosts:
+            if h["online"]:
+                seen[h["name"]] = None
+            elif not h.get("paused") and h["name"] in self.offline_since:
+                seen[h["name"]] = h["since"] = self.offline_since[h["name"]] or now
+        self.offline_since = seen
+
     def poll_once(self):
         self.reload_config_if_changed()
         self.pi.sample_cpu()
@@ -1075,9 +1087,11 @@ class Collector:
                 hosts = list(pool.map(lambda h: paused_host(h) if is_paused(h) else collect_host(h, cfg), hosts_cfg))
         hosts = [evaluate(h, cfg, hc) for h, hc in zip(hosts, hosts_cfg)]
         hosts = debounce(hosts, self.streaks, max(1, int(cfg["alert_confirm_samples"])))
-        alerts = [{k: v for k, v in a.items() if k != "key"} for h in hosts for a in h["alerts"]]
+        self.mark_offline_since(hosts)
         for h in hosts:
-            h["alerts"] = [{k: v for k, v in a.items() if k != "key"} for a in h["alerts"]]
+            # The page gets the kind of problem ("disk", "container"), not the internal key
+            h["alerts"] = [{**{k: v for k, v in a.items() if k != "key"}, "kind": a["key"].split(":")[0]} for a in h["alerts"]]
+        alerts = [a for h in hosts for a in h["alerts"]]
         state = {
             "hosts": hosts,
             "alerts": alerts,

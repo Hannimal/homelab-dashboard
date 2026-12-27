@@ -6,242 +6,207 @@
 <title>Home Lab</title>
 <style>
   :root {
-    --bg: #0B0C0E; --text: #EDEDED; --muted: #8B8F96; --line: #1F2226; --line-soft: #17191C;
-    --ok: #6FBF9F; --warn: #E5A54B; --off: #5A5E64; --down: #E2685C;
+    --bg: #0B0C0E; --card: #17191D; --raised: #2A2D33; --text: #F2F2F2; --muted: #A9ADB4; --line: #2A2D33;
+    --ok: #6FBF9F; --warn: #F0B45C; --off: #7A7F87; --down: #F0796C; --warn-bg: #33260F; --down-bg: #3A1A17;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
   body {
     color: var(--text); font-family: Inter, "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
-    font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; line-height: 1.25;
     cursor: none; user-select: none; -webkit-tap-highlight-color: transparent;
   }
-  /* The layout is designed at 800x480 and scaled to whatever the screen is */
+  /* Designed at 800x480 for a 5" screen and scaled to fit. At that size 16px text is about 2 mm tall and
+     a 48px button about 6.5 mm, so nothing here is smaller than 16px and main buttons are 48px or more. */
   #stage { width: 800px; height: 480px; transform-origin: 0 0; position: absolute; top: 0; left: 0;
-           padding: 18px 24px 0; display: flex; flex-direction: column; }
-  button { font: inherit; color: inherit; background: none; border: 0; cursor: none; }
+           display: flex; flex-direction: column; font-size: 18px; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: none; text-align: left; }
+  body.pointer, body.pointer button { cursor: auto; }
+  svg.ic { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .c-ok { color: var(--ok); } .c-warn { color: var(--warn); } .c-down { color: var(--down); }
+  .muted, .c-paused { color: var(--muted); }
+  .scroll { overflow-y: auto; scrollbar-width: none; }
+  .scroll::-webkit-scrollbar { display: none; }
 
-  header { display: flex; align-items: baseline; justify-content: space-between;
-           padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-  header .title { font-size: 15px; font-weight: 600; letter-spacing: .02em; }
-  header .sub { font-size: 12px; color: var(--muted); margin-left: 14px; }
-  header .clock { font-size: 22px; font-weight: 300; letter-spacing: .02em; }
-  header .right { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  header > div:first-child { flex: none; }
-
-  main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  header { height: 68px; flex: none; padding: 0 18px; display: flex; align-items: center; gap: 14px; }
+  #title { flex: 1; font-size: 25px; font-weight: 500; }
+  #headRight { flex: none; font-size: 22px; display: flex; align-items: center; gap: 8px; }
+  #notice { flex: none; margin: 0 16px 10px; padding: 7px 14px; border-radius: 8px; background: var(--down-bg); color: var(--down); font-size: 16px; }
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 16px; }
   .view { display: none; flex: 1; min-height: 0; }
   .view.active { display: flex; }
+  nav { height: 66px; flex: none; margin-top: 12px; display: grid; grid-template-columns: repeat(3, 1fr); background: #131518; color: var(--muted); }
+  nav button { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  nav button svg { font-size: 24px; }
+  nav button.on { color: var(--text); background: #1F2227; }
+  /* Pages with a keyboard or PIN pad use the whole screen and have their own Back button */
+  #stage.full header, #stage.full nav, #stage.full #notice { display: none; }
 
-  /* Overview */
-  #overview { display: none; }
-  #overview.active { display: grid; }
-  .host { padding: 18px 20px 14px; display: flex; flex-direction: column; gap: 14px;
-          border-right: 1px solid var(--line); text-align: left; min-width: 0; }
-  .host:first-child { padding-left: 0; }
-  .host:last-child { padding-right: 0; border-right: 0; }
-  .host .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .host .name { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* Server status as a tag: tinted background, outline and a dot, coloured by state */
-  .state { display: flex; flex: none; align-items: center; gap: 7px; padding: 5px 13px 5px 11px; border-radius: 999px;
-           font-size: 13px; font-weight: 500; letter-spacing: .01em; white-space: nowrap;
-           color: var(--ok); background: rgba(111, 191, 159, .12); border: 1px solid rgba(111, 191, 159, .38); }
-  .state .dot { width: 8px; height: 8px; }
-  /* Four or more servers make narrow columns: put the tag under the name so the name is never clipped */
-  #overview.stacked .top { flex-direction: column; align-items: flex-start; gap: 8px; }
-  #overview.stacked .name { max-width: 100%; }
-  /* Five or more: two rows of smaller cards, so every server stays visible (more than eight scroll) */
-  #overview.compact { grid-auto-rows: 50%; overflow-y: auto; scrollbar-width: none; }
-  #overview.compact::-webkit-scrollbar { display: none; }
-  .compact .host { display: grid; grid-template: "top top" auto "cpu foot" auto "metrics metrics" 1fr / 1fr auto;
-                   gap: 6px 8px; padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
-  .compact .host.lastrow { border-bottom: 0; }
-  .compact .host.first { padding-left: 0; }
-  .compact .host.last { padding-right: 0; border-right: 0; }
-  .compact .top { grid-area: top; min-width: 0; }
-  .compact .state { padding: 2px 8px 2px 7px; font-size: 11px; gap: 5px; }
-  .compact .state .dot { width: 6px; height: 6px; }
-  .compact .cpu { grid-area: cpu; display: flex; align-items: baseline; gap: 6px; }
-  .compact .big { font-size: 26px; }
-  .compact .big small { font-size: 13px; }
-  .compact .caption { margin: 0; }
-  .compact .caption .up { display: none; }
-  .compact .metrics { grid-area: metrics; gap: 6px; font-size: 11px; align-self: end; }
-  .compact .bar { margin-top: 3px; }
-  .compact .foot { grid-area: foot; margin: 0; align-self: end; font-size: 11px; white-space: nowrap; }
-  .compact .offline { grid-area: 2 / 1 / 4 / 3; font-size: 11px; }
-  .compact .offline .hint { display: none; }
-  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
-  .warn .dot, .dot.warn { background: var(--warn); }
-  .down .dot, .dot.down { background: var(--down); }
+  .btn { height: 48px; padding: 0 18px; border-radius: 10px; background: var(--raised); display: inline-flex; align-items: center;
+         justify-content: center; gap: 8px; white-space: nowrap; flex: none; }
+  .btn:active, .key:active, .wrow:active, .tile:active, .prob:active, .ctr:active { filter: brightness(1.35); }
+  .btn.danger { background: var(--down-bg); color: var(--down); }
+  .btn.big { height: 60px; font-size: 20px; }
+
+  /* Home: one tile per server */
+  #overview.active { display: grid; gap: 10px; }
+  .tile { background: var(--card); border-radius: 12px; padding: 12px 14px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
+  .tile.warn { background: var(--warn-bg); } .tile.down { background: var(--down-bg); }
+  .tile .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 22px; font-weight: 500; }
+  .tile .top svg { font-size: 26px; }
+  .tile .nums { display: flex; justify-content: space-between; font-size: 23px; }
+  .tile .nums small { display: block; font-size: 16px; color: var(--muted); }
+  .roomy .tile { padding: 16px 18px; }
+  .roomy .tile .nums { font-size: 32px; }
+  .narrow .tile { padding: 12px; }
+  .narrow .tile .top { font-size: 20px; }
+  .narrow .tile .line { font-size: 16px; }
+  .narrow .tile .nums { font-size: 19px; }
+
+  /* One server */
+  #server.active { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; }
+  .card { background: var(--card); border-radius: 12px; padding: 14px 16px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }
+  .meter .row { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
+  .meter .row span:first-child { color: var(--muted); }
+  .bar { height: 10px; border-radius: 5px; background: var(--raised); overflow: hidden; }
+  .bar i { display: block; height: 10px; background: var(--muted); }
+  .meter.hot .row span:last-child { color: var(--warn); }
+  .meter.hot .bar i { background: var(--warn); }
+  .huge { font-size: 36px; line-height: 1.1; }
+
+  /* Containers of one server: problems full width on top, the rest in two columns */
+  #containers.active { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-content: start; grid-auto-flow: dense; }
+  .ctr { height: 54px; padding: 0 14px; border-radius: 10px; background: var(--card); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .ctr .side { flex: none; color: var(--muted); font-size: 17px; }
+  .ctr.wide { grid-column: 1 / -1; }
+  .ctr.warn { background: var(--warn-bg); }
+  .ctr.warn .side { color: var(--warn); }
+  .ctr .nm { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .ctr svg { font-size: 22px; }
+
+  /* Problems */
+  #alerts { flex-direction: column; gap: 8px; }
+  .prob { flex: none; height: 74px; padding: 0 16px; border-radius: 12px; background: var(--warn-bg); display: flex; align-items: center; gap: 16px; }
+  .prob.down { background: var(--down-bg); }
+  .prob svg { font-size: 30px; }
+  .prob .txt { flex: 1; min-width: 0; }
+  .prob .h { font-size: 21px; font-weight: 500; }
+  .empty { margin: auto; text-align: center; line-height: 1.6; font-size: 20px; color: var(--muted); }
+  .empty svg { font-size: 56px; }
+
+  /* Settings and the Pi's own status */
+  #info { flex-direction: column; gap: 12px; }
+  .setbtns { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+  .setbtns .btn { height: 72px; font-size: 20px; }
+  .setbtns svg { font-size: 26px; }
+  .cols { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .cols .card { justify-content: flex-start; gap: 12px; }
+  h3 { margin: 0; font-size: 18px; font-weight: 500; }
+  .kv { display: flex; justify-content: space-between; gap: 12px; }
+  .kv span:first-child { color: var(--muted); white-space: nowrap; }
+  .kv span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kv .hl { color: var(--warn); }
+  .net { padding-top: 10px; border-top: 1px solid var(--line); }
+  .net .top { display: flex; justify-content: space-between; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); margin-right: 8px; }
   .dot.off { background: var(--off); }
-  .state.warn { color: var(--warn); background: rgba(229, 165, 75, .12); border-color: rgba(229, 165, 75, .42); }
-  .state.down { color: var(--down); background: rgba(226, 104, 92, .12); border-color: rgba(226, 104, 92, .42); }
-  .state.paused { color: var(--muted); background: rgba(139, 143, 150, .10); border-color: rgba(139, 143, 150, .32); }
-  .paused .dot, .dot.paused { background: var(--off); }
-  .big { font-size: 40px; font-weight: 300; line-height: 1; }
-  .big small { font-size: 18px; color: var(--muted); }
-  .caption { font-size: 11px; color: var(--muted); margin-top: 4px; }
-  .metrics { display: flex; flex-direction: column; gap: 10px; font-size: 12px; }
-  .metric .row { display: flex; justify-content: space-between; gap: 8px; }
-  .metric .row span:first-child { color: var(--muted); }
-  .bar { height: 2px; background: var(--line); margin-top: 5px; }
-  .bar i { display: block; height: 2px; background: var(--text); }
-  .metric.hot .row span:last-child { color: var(--warn); }
-  .metric.hot .bar i { background: var(--warn); }
-  .foot { margin-top: auto; display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
-  .foot b { font-weight: 400; color: var(--text); }
-  .offline { margin: auto 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
-
-  header .stale { color: var(--down); }
-  .statusline { padding: 10px 0; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted);
-                display: flex; justify-content: space-between; gap: 16px; white-space: nowrap; }
-  .statusline .msg { overflow: hidden; text-overflow: ellipsis; }
-  .statusline .hl { color: var(--warn); }
-  .statusline .bad { color: var(--down); }
-
-  /* Containers */
-  #containers { flex-direction: column; }
-  .pills { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .pills::-webkit-scrollbar { display: none; }
-  .pill { flex: none; height: 40px; padding: 0 14px; border-radius: 6px; border: 1px solid transparent;
-          font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
-  .pill.on { border-color: #3A3E44; background: #1A1C20; color: var(--text); font-weight: 500; }
-  .table { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .thead, .tr { display: grid; grid-template-columns: 2.4fr 1.2fr .8fr 1fr .8fr; gap: 8px; align-items: center; }
-  .thead { padding: 10px 0 8px; font-size: 11px; color: var(--muted); }
-  .tbody { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
-  .tbody::-webkit-scrollbar { display: none; }
-  .tr { height: 31px; font-size: 13px; border-top: 1px solid var(--line-soft); }
-  .tr > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .r { text-align: right; }
-  .tr .st { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
-  .tr .st.warn { color: var(--warn); }
-  .tr .up { color: var(--muted); }
-  .empty { margin: auto; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.6; }
-
-  /* Alerts */
-  #alerts { flex-direction: column; overflow-y: auto; scrollbar-width: none; }
-  #alerts::-webkit-scrollbar { display: none; }
-  .alert { flex: none; display: grid; grid-template-columns: 14px 110px 1fr; align-items: center; gap: 10px;
-           height: 40px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
-  .alert .h { color: var(--muted); }
-  .alert:first-child { margin-top: 6px; }
 
   /* Sleep: a black cover over everything; the first touch only wakes the screen */
   #sleep { position: fixed; inset: 0; z-index: 100; background: #000; display: none; }
   body.asleep #sleep { display: block; }
 
-  /* Info button and Pi status panel */
-  #infoBtn { width: 40px; height: 40px; margin-left: 12px; flex: none; border: 1px solid var(--line); border-radius: 50%;
-             color: var(--muted); font: italic 600 17px Georgia, serif; display: flex; align-items: center; justify-content: center; }
-  #infoBtn.on { color: var(--text); border-color: #3A3E44; background: #1A1C20; }
-  .muted { color: var(--muted); }
-  .small { font-size: 11px; line-height: 1.4; }
-  .btn { height: 36px; padding: 0 14px; border-radius: 6px; border: 1px solid #3A3E44; background: #1A1C20; font-size: 13px; }
-  .btn:active, .key:active, .wrow:active { background: #2A2D33; }
-  #info { gap: 28px; padding-top: 14px; }
-  #info .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 11px; }
-  h3 { margin: 0; font-size: 11px; font-weight: 500; color: var(--muted); letter-spacing: .06em; text-transform: uppercase; }
-  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
-  .kv span:first-child { color: var(--muted); white-space: nowrap; }
-  .kv span:last-child { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kv .hl { color: var(--warn); }
-  .net { padding: 7px 0 3px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
-  .net .top { display: flex; justify-content: space-between; font-size: 13px; }
-  .net .dot { display: inline-block; margin-right: 6px; vertical-align: middle; }
-
-  /* Wi-Fi setup: PIN pad, network list, touch keyboard */
-  #wifi, #power, #servers { flex-direction: column; gap: 8px; padding-top: 10px; }
-  .btnrow { display: flex; gap: 8px; }
-  .btnrow .btn { flex: 1; height: 40px; }
-  .pmenu { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; max-width: 420px; }
-  .btn.big { height: 52px; font-size: 15px; }
-  .btn.danger { border-color: #7A3B36; background: #3A1F1D; }
-  .wtitle { display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 500; min-height: 36px; }
-  .wtitle .btn { margin-left: 6px; }
-  .field { height: 40px; border: 1px solid var(--line); border-radius: 6px; padding: 0 12px; display: flex; align-items: center;
-           font-size: 16px; letter-spacing: .06em; overflow: hidden; white-space: nowrap; }
-  .field.ph { color: var(--muted); letter-spacing: 0; font-size: 13px; }
-  .werr { color: var(--down); font-size: 12px; }
-  /* Server form: three fields side by side above the keyboard; tap one to type in it */
+  /* Wi-Fi, power and servers: PIN pad, lists, forms, touch keyboard */
+  #wifi, #power, #servers { flex-direction: column; gap: 8px; padding: 10px 0; }
+  .pmenu { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; max-width: 460px; }
+  .wtitle { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; font-size: 22px; font-weight: 500; }
+  .wtitle > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wtitle > span:last-child:not(:first-child) { flex: none; }
+  .wtitle .btn { margin-left: 8px; font-size: 18px; font-weight: 400; }
+  .field { height: 48px; border: 2px solid var(--line); border-radius: 10px; padding: 0 12px; display: flex; align-items: center;
+           font-size: 20px; letter-spacing: .06em; overflow: hidden; white-space: nowrap; }
+  .field.ph { color: var(--muted); letter-spacing: 0; font-size: 18px; }
+  .werr { color: var(--down); font-size: 17px; }
   .form { display: grid; grid-template-columns: 2fr 2fr 1fr; gap: 8px; }
-  .form .lbl { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; text-align: left; }
-  .form button { padding: 0; min-width: 0; }
-  .form .field { letter-spacing: 0; font-size: 15px; }
+  .form button { min-width: 0; }
+  .form .lbl { display: block; font-size: 16px; color: var(--muted); margin-bottom: 4px; }
+  .form .field { letter-spacing: 0; }
   .form .sel .field { border-color: var(--text); }
-  .note { min-height: 16px; font-size: 12px; color: var(--muted); }
+  .note { min-height: 21px; font-size: 17px; color: var(--muted); }
   .note.bad { color: var(--down); }
   .note.good { color: var(--ok); }
-  body.pointer, body.pointer button { cursor: auto; }
-  .keys { display: flex; flex-direction: column; gap: 4px; }
-  .krow { display: flex; gap: 4px; justify-content: center; }
-  .key { flex: 1; max-width: 70px; height: 40px; border-radius: 6px; background: #17191C; border: 1px solid var(--line); font-size: 16px; }
-  .key.wide { flex: 1.6; max-width: 110px; font-size: 13px; }
-  .key.space { flex: 6; max-width: none; font-size: 12px; color: var(--muted); }
-  .key.go { flex: 2; max-width: 150px; background: #243B31; border-color: #3C6B58; font-size: 14px; }
-  .key.on { background: #2A2D33; }
-  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; width: 330px; margin: 2px auto 0; }
-  .pad .key { max-width: none; height: 42px; }
+  .keys { margin-top: auto; display: flex; flex-direction: column; gap: 5px; }
+  .krow { display: flex; gap: 5px; justify-content: center; }
+  .key { flex: 1; max-width: 74px; height: 52px; border-radius: 8px; background: var(--card); font-size: 22px; text-align: center; }
+  .key.wide { flex: 1.6; max-width: 110px; font-size: 18px; }
+  .key.space { flex: 6; max-width: none; font-size: 17px; color: var(--muted); }
+  .key.go { flex: 2; max-width: 150px; background: #243B31; font-size: 20px; }
+  .key.on { background: #4A4E56; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 420px; margin: auto auto 0; }
+  .pad .key { max-width: none; height: 66px; font-size: 26px; }
   .wlist { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
   .wlist::-webkit-scrollbar { display: none; }
-  .wrow { display: flex; justify-content: space-between; align-items: center; width: 100%; height: 42px; padding: 0 4px;
-          border-top: 1px solid var(--line-soft); font-size: 14px; text-align: left; }
-
-  nav { height: 46px; flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-        border-top: 1px solid var(--line); margin: 0 -24px; padding: 0 24px; }
-  nav button { font-size: 13px; color: var(--muted); }
-  nav button.on { color: var(--text); font-weight: 500; box-shadow: inset 0 2px 0 var(--text); }
-  nav .count { color: var(--warn); }
+  .wrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; height: 58px; padding: 0 16px; margin-bottom: 8px;
+          border-radius: 10px; background: var(--card); font-size: 20px; }
+  .wrow .muted { font-size: 17px; }
 </style>
 </head>
 <body>
 <div id="stage">
   <header>
-    <div><span class="title">Home Lab</span><span class="sub" id="summary">Connecting…</span><span class="sub stale" id="staleBadge" hidden></span></div>
-    <div class="right">
-      <div class="right" id="headerRight"><span class="clock" id="clock"></span></div>
-      <button id="infoBtn" aria-label="Raspberry Pi status">i</button>
-    </div>
+    <button class="btn" id="back" hidden></button>
+    <div id="title" class="cut">Connecting…</div>
+    <div id="headRight"></div>
   </header>
+  <div id="notice" class="cut" hidden></div>
 
   <main>
-    <section class="view" id="overview"></section>
-    <section class="view" id="containers">
-      <div class="table">
-        <div class="thead"><span>Name</span><span>State</span><span class="r">CPU</span><span class="r">Memory</span><span class="r">Uptime</span></div>
-        <div class="tbody" id="rows"></div>
-      </div>
-    </section>
-    <section class="view" id="alerts"></section>
-    <section class="view" id="info"></section>
+    <section class="view scroll" id="overview"></section>
+    <section class="view" id="server"></section>
+    <section class="view scroll" id="containers"></section>
+    <section class="view scroll" id="alerts"></section>
+    <section class="view scroll" id="info"></section>
     <section class="view" id="wifi"></section>
     <section class="view" id="power"></section>
     <section class="view" id="servers"></section>
-    <div class="statusline" id="statusline"><span class="msg" id="statusmsg"></span><span id="updated"></span></div>
   </main>
 
-  <nav id="nav">
-    <button data-view="overview" class="on">Overview</button>
-    <button data-view="containers">Containers</button>
-    <button data-view="alerts" id="alertsTab">Alerts</button>
-  </nav>
+  <nav id="nav"></nav>
 </div>
 
 <div id="sleep"></div>
 
 <script src="screen.js"></script>
+<script src="words.js"></script>
 <script>
 (() => {
   const POLL_MS = 5000;
-  const IDLE_RETURN_MS = 90000;   // go back to Overview after 90 s without a touch
+  const IDLE_RETURN_MS = 90000;   // go back to the home screen after 90 s without a touch
   const STALE_S = 30;
-  const PI_VIEWS = ["info", "wifi", "power", "servers"];   // reached through the "i" button
+  const FULL_VIEWS = ["wifi", "power", "servers"];
+  const W = HomelabWords;
 
-  let state = null, view = "overview", selectedHost = null, lastTouch = Date.now(), fetchError = false;
+  let state = null, view = "overview", selectedHost = null, openContainer = null, serverFrom = "overview";
+  let lastTouch = Date.now(), fetchError = false, touching = false;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const gb = (b) => b == null ? "—" : (b / 1024 ** 3).toFixed(1);
+
+  const ICONS = {
+    ok: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
+    warn: '<path d="M12 4L2.5 20h19z"/><path d="M12 10v4M12 17v.01"/>',
+    down: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
+    paused: '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
+    home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
+    settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    left: '<path d="M15 5l-7 7 7 7"/>',
+    right: '<path d="M9 5l7 7-7 7"/>',
+    server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5v.01M7 16.5v.01"/>',
+    wifi: '<path d="M3 9.5a13 13 0 0118 0M6.5 13a8 8 0 0111 0M12 18v.01"/>',
+    power: '<path d="M12 3v8M7 6a8 8 0 1010 0"/>',
+  };
+  const icon = (name, cls) => `<svg class="ic ${cls || ""}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
   // ---- scale the 800x480 layout to the actual screen
   function fit() {
@@ -254,33 +219,32 @@
   addEventListener("resize", fit); fit();
 
   // ---- clock
-  function tick() {
-    const d = new Date(), el = $("clock");
-    if (!el) return;
-    el.textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-  }
-  setInterval(tick, 1000); tick();
+  const hhmm = (d) => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  function tick() { const el = $("clock"); if (el) el.textContent = hhmm(new Date()); }
+  setInterval(tick, 1000);
 
   // ---- navigation
   function show(v) {
-    if (!PI_VIEWS.includes(v)) lastView = v;
     if (v !== "wifi") wifiReset();   // never keep a typed PIN or password around
     if (v !== "power") powerReset();
     if (v !== "servers") serversReset();
+    if (v !== view) { $(v).scrollTop = 0; openContainer = null; }
     view = v;
-    if (v === "info") pollPi();
-    $("infoBtn").classList.toggle("on", PI_VIEWS.includes(v));
+    if (v === "info" || v === "server") pollPi();
     document.querySelectorAll(".view").forEach((el) => el.classList.toggle("active", el.id === v));
-    document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
-    $("statusline").style.display = v === "overview" ? "flex" : "none";
+    $("stage").classList.toggle("full", FULL_VIEWS.includes(v));
     if (v === "wifi") renderWifi();
     if (v === "power") renderPower();
     if (v === "servers") renderServers();
-    if (v === "containers") pillsToSelected = true;
     render();
   }
+  function openServer(name, from) { selectedHost = name; serverFrom = from; show("server"); }
+
   $("nav").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) show(b.dataset.view); });
-  document.addEventListener("pointerdown", () => { lastTouch = Date.now(); }, true);
+  $("back").addEventListener("click", () => show(view === "containers" ? "server" : serverFrom));
+  document.addEventListener("pointerdown", () => { lastTouch = Date.now(); touching = true; }, true);
+  // Data arriving mid-tap must not replace the button under the finger, so redraws wait for the touch to end
+  for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { lastTouch = Date.now(); setTimeout(() => { touching = false; }, 50); }, true);
   setInterval(() => { if (view !== "overview" && Date.now() - lastTouch > IDLE_RETURN_MS) show("overview"); }, 5000);
 
   // ---- screen sleep (schedule and idle timeout come from the "screen" block of config.json)
@@ -325,130 +289,144 @@
   setInterval(screenTick, 1000);
 
   $("overview").addEventListener("click", (e) => {
-    const h = e.target.closest(".host");
-    if (h) { selectedHost = h.dataset.host; show("containers"); }
+    const t = e.target.closest("[data-host]");
+    if (t) openServer(t.dataset.host, "overview");
   });
-  $("headerRight").addEventListener("click", (e) => {
-    const p = e.target.closest(".pill");
-    if (p) { selectedHost = p.dataset.host; render(); $("rows").scrollTop = 0; }
+  $("alerts").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-host]");
+    if (t) openServer(t.dataset.host, "alerts");
+  });
+  $("containers").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-name]");
+    if (t) { openContainer = openContainer === t.dataset.name ? null : t.dataset.name; render(); }
+  });
+  $("server").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-act]");
+    if (!b) return;
+    if (b.dataset.act === "containers") return show("containers");
+    const h = host();   // pause or resume: ask for the PIN, then come back here
+    show("servers");
+    srv.quick = { name: h.name, pause: !h.paused };
+    renderServers();
   });
 
   // ---- rendering
-  const stateLabel = { ok: "Healthy", warn: "Attention", down: "Offline", paused: "Paused" };
+  const host = () => state.hosts.find((h) => h.name === selectedHost);
+  const level = (h) => h.paused ? "paused" : h.status;
+  const has = (h, kind) => h.alerts.some((a) => a.kind === kind);
 
-  function metric(label, value, pct, hot) {
-    return `<div class="metric${hot ? " hot" : ""}"><div class="row"><span>${esc(label)}</span><span>${esc(value)}</span></div>` +
+  function meter(label, value, pct, hot) {
+    return `<div class="meter${hot ? " hot" : ""}"><div class="row"><span class="cut">${esc(label)}</span><span>${esc(value)}</span></div>` +
            `<div class="bar"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%"></i></div></div>`;
   }
 
   function renderOverview() {
-    const el = $("overview");
-    const n = state.hosts.length, compact = n > 4;
-    const cols = compact ? Math.min(4, Math.ceil(n / 2)) : Math.max(1, n);
+    const el = $("overview"), n = state.hosts.length;
+    const cols = n <= 3 ? Math.max(1, n) : n === 4 ? 2 : n <= 6 ? 3 : 4;
     el.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-    el.classList.toggle("stacked", n === 4);
-    el.classList.toggle("compact", compact);
-    el.innerHTML = state.hosts.map((h, i) => {
-      const pos = !compact ? "" : (i % cols === 0 ? " first" : "") + (i % cols === cols - 1 ? " last" : "") +
-                                  (i >= (Math.ceil(n / cols) - 1) * cols ? " lastrow" : "");
-      const head = `<div class="top"><span class="name">${esc(h.name)}</span>` +
-                   `<span class="state ${h.status}"><span class="dot"></span><span class="label">${stateLabel[h.status]}</span></span></div>`;
-      if (h.paused) {
-        return `<button class="host${pos}" data-host="${esc(h.name)}">${head}<div class="offline">Monitoring is paused.<br><span class="hint">Resume it under i › Servers.</span></div></button>`;
-      }
-      if (!h.online) {
-        return `<button class="host down${pos}" data-host="${esc(h.name)}">${head}<div class="offline">The agent at ${esc(h.address)} is not responding.<br><span class="hint">Check that the server is on and the glances-agent container is running.</span></div></button>`;
-      }
-      const disk = (h.disks && h.disks[0]) || null;
-      const hotDisk = disk && h.alerts.some((a) => a.text.startsWith(`Disk ${disk.mount} `));
-      const hotMem = h.alerts.some((a) => a.text.startsWith("Memory"));
-      const hotTemp = h.alerts.some((a) => a.text.startsWith("CPU temperature"));
-      const ctr = compact ? `<b>${h.running === h.total ? h.total : `${h.running}/${h.total}`}</b> running`
-        : h.running === h.total ? `<b>${h.total}</b> containers` : `<b>${h.running}</b> of ${h.total} containers`;
-      return `<button class="host${pos}" data-host="${esc(h.name)}">${head}
-        <div class="cpu"><div class="big">${Math.round(h.cpu)}<small>%</small></div><div class="caption">CPU${h.uptime ? `<span class="up"> · up ${esc(h.uptime)}</span>` : ""}</div></div>
-        <div class="metrics">
-          ${metric("Memory", `${gb(h.mem_used)} / ${Math.round(h.mem_total / 1024 ** 3)} GB`, h.mem_pct, hotMem)}
-          ${disk ? metric(disk.mount === "/" ? "Disk" : "Disk " + disk.mount, `${Math.round(disk.pct)}%`, disk.pct, hotDisk) : ""}
-          ${h.temp != null ? metric("Temp", `${h.temp}°C`, h.temp, hotTemp) : ""}
-        </div>
-        <div class="foot"><span>${ctr}</span></div></button>`;
+    el.style.gridAutoRows = n > 8 ? "46%" : "minmax(0, 1fr)";   // more than two rows: let the next one peek in, so it is clear the page scrolls
+    el.classList.toggle("roomy", n <= 4);
+    el.classList.toggle("narrow", cols === 4);
+    el.innerHTML = state.hosts.map((h) => {
+      const lv = level(h), line = W.headline(h), disk = h.disks && h.disks[0];
+      const num = (label, v, kind) => `<span class="${has(h, kind) ? "c-warn" : ""}">${v == null ? "—" : Math.round(v) + "%"}<small>${label}</small></span>`;
+      return `<button class="tile ${lv}" data-host="${esc(h.name)}"><span class="top"><span class="cut">${esc(h.name)}</span>${icon(lv, "c-" + lv)}</span>` +
+        `<span class="line cut c-${lv}">${esc(line)}${h.since ? ` <span class="muted">${esc(W.since(h.since * 1000, Date.now()))}</span>` : ""}</span>` +
+        (h.online ? `<span class="nums">${num("CPU", h.cpu, "cpu")}${num("Mem", h.mem_pct, "mem")}${num("Disk", disk ? disk.pct : null, "disk")}</span>` : "<span></span>") + `</button>`;
     }).join("");
-
-    const msg = $("statusmsg");
-    if (state.config_error) {
-      msg.innerHTML = `<span class="bad">${esc(state.config_error)}</span>`;
-    } else if (fetchError) {
-      msg.innerHTML = `<span class="bad">Can't reach the dashboard service.</span> Check: systemctl status homelab-dashboard`;
-    } else if (state.alerts.length) {
-      const a = state.alerts[0];
-      const more = state.alerts.length > 1 ? ` · ${state.alerts.length - 1} more in Alerts` : "";
-      msg.innerHTML = `<span class="${a.level === "down" ? "bad" : "hl"}">${esc(a.host)}</span> · ${esc(a.text)}${more}`;
-    } else {
-      msg.textContent = "All systems normal";
-    }
   }
 
-  let pillsToSelected = false;   // bring the chosen server's pill into view when the page opens
+  function renderServer() {
+    const h = host(), el = $("server");
+    const canPause = piState && piState.servers_setup === "ready";
+    const pause = canPause ? `<button class="btn" data-act="pause">${h.paused ? "Resume monitoring" : "Pause monitoring"}</button>` : "";
+    if (!h.online) {
+      const text = h.paused ? "Monitoring is paused. The Pi does not check this server, and it raises no alerts."
+        : `The agent at ${esc(h.address)} is not answering${h.since ? " " + W.since(h.since * 1000, Date.now()) : ""}.<br><br>Check that the server is on, that the network or VPN to it works, and that the glances-agent container is running.`;
+      el.innerHTML = `<div class="card" style="grid-column:1/-1"><div style="font-size:20px;line-height:1.5">${text}</div>${pause}</div>`;
+      return;
+    }
+    const disks = h.disks || [], scroll = (el.querySelector(".scroll") || {}).scrollTop || 0;
+    const hotDisk = (d) => h.alerts.some((a) => a.kind === "disk" && a.text.startsWith(`Disk ${d.mount} at `));
+    const bad = h.alerts.filter((a) => a.kind === "container");
+    el.innerHTML = `<div class="card scroll">` + [
+      meter("CPU", `${Math.round(h.cpu)}%`, h.cpu, has(h, "cpu")),
+      meter("Memory", `${gb(h.mem_used)} of ${Math.round(h.mem_total / 1024 ** 3)} GB`, h.mem_pct, has(h, "mem")),
+      ...disks.map((d) => meter(disks.length === 1 || d.mount === "/" ? "Disk" : `Disk ${d.mount}`, `${Math.round(d.pct)}% used`, d.pct, hotDisk(d))),
+      h.temp != null ? meter("Temperature", `${h.temp}°C`, h.temp, has(h, "temp")) : "",
+    ].join("") + `</div><div class="card"><div><div class="huge">${h.running} of ${h.total}</div><span class="muted">containers running</span>` +
+      (bad.length ? `<div class="cut c-warn" style="margin-top:6px">${esc(W.alertTitle(bad[0]))}${bad.length > 1 ? ` +${bad.length - 1}` : ""}</div>` : "") + `</div>` +
+      (h.uptime ? `<div class="muted">Up for ${esc(h.uptime)}</div>` : "") +
+      `<button class="btn" data-act="containers">See containers</button>${pause}</div>`;
+    el.querySelector(".scroll").scrollTop = scroll;
+  }
+
   function renderContainers() {
-    const pillsX = ($("headerRight").querySelector(".pills") || {}).scrollLeft || 0;
-    const hosts = state.hosts;
-    if (!selectedHost || !hosts.find((h) => h.name === selectedHost)) {
-      selectedHost = (hosts.find((h) => h.status !== "ok" && !h.paused) || hosts[0] || {}).name;
+    const h = host(), el = $("containers");
+    if (!h.online || !h.containers.length) {
+      el.innerHTML = `<div class="empty ctr-none" style="grid-column:1/-1;margin-top:90px">${h.online ? "No containers on this server." : "No data from this server right now."}</div>`;
+      return;
     }
-    $("headerRight").innerHTML = `<div class="pills">` + hosts.map((h) =>
-      `<button class="pill${h.name === selectedHost ? " on" : ""}" data-host="${esc(h.name)}">${esc(h.name)}<span class="dot ${h.status === "ok" ? "" : h.status}"></span></button>`).join("") + `</div>`;
-    const h = hosts.find((x) => x.name === selectedHost);
-    $("summary").textContent = h && h.online ? `${h.running} of ${h.total} running` : h && h.paused ? "Paused" : "Offline";
-    $("headerRight").querySelector(".pills").scrollLeft = pillsX;
-    if (pillsToSelected) {
-      const on = $("headerRight").querySelector(".pill.on");
-      if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
-      pillsToSelected = false;
-    }
-    const rows = $("rows");
-    if (!h || !h.online) { rows.innerHTML = `<div class="empty">${h && h.paused ? `Monitoring of ${esc(selectedHost)} is paused.` : `No data from ${esc(selectedHost)}.`}</div>`; return; }
-    if (!h.containers.length) { rows.innerHTML = `<div class="empty">No containers reported on this host.</div>`; return; }
-    rows.innerHTML = h.containers.map((c) => {
-      const cls = c.status === "running" ? "" : (c.status === "restarting" || c.status === "dead" || c.status === "exited" || c.status === "unhealthy") ? "warn" : "off";
-      return `<div class="tr"><span>${esc(c.name)}</span>` +
-        `<span class="st ${cls === "warn" ? "warn" : ""}"><span class="dot ${cls}"></span>${esc(c.status)}</span>` +
-        `<span class="r">${esc(c.cpu)}</span><span class="r">${esc(c.mem)}</span><span class="r up">${esc(c.uptime)}</span></div>`;
-    }).join("");
+    const bad = new Set(h.alerts.filter((a) => a.kind === "container").map((a) => W.containerAlert(a).name));
+    const row = (c) => {
+      const isBad = bad.has(c.name), open = openContainer === c.name, up = c.status === "running" || c.status === "unhealthy";
+      const more = up ? `CPU ${c.cpu} · ${c.mem} · up ${c.uptime}` : W.containerStatus(c.status);
+      const side = open ? more : c.status === "running" ? c.mem : W.containerStatus(c.status);
+      return `<button class="ctr${isBad ? " warn" : ""}${isBad || open ? " wide" : ""}" data-name="${esc(c.name)}">` +
+        `<span class="nm">${isBad ? icon("warn", "c-warn") : ""}<span class="cut">${esc(c.name)}</span></span><span class="side">${esc(side)}</span></button>`;
+    };
+    el.innerHTML = [...h.containers.filter((c) => bad.has(c.name)), ...h.containers.filter((c) => !bad.has(c.name))].map(row).join("");
   }
 
   function renderAlerts() {
     const el = $("alerts");
-    if (!state.alerts.length) { el.innerHTML = `<div class="empty">All systems normal.<br>Nothing needs your attention.</div>`; return; }
-    el.innerHTML = state.alerts.map((a) =>
-      `<div class="alert"><span class="dot ${a.level}"></span><span class="h">${esc(a.host)}</span><span>${esc(a.text)}</span></div>`).join("");
+    if (!state.alerts.length) { el.innerHTML = `<div class="empty">${icon("ok", "c-ok")}<br>Nothing needs your attention.</div>`; return; }
+    const list = [...state.alerts].sort((a, b) => (b.level === "down") - (a.level === "down"));
+    el.innerHTML = list.map((a) => {
+      const h = state.hosts.find((x) => x.name === a.host) || {};
+      const detail = a.kind === "down" ? (h.since ? W.since(h.since * 1000, Date.now()) : "The agent is not answering") : a.kind === "container" ? "" : a.text;
+      return `<button class="prob ${a.level}" data-host="${esc(a.host)}">${icon(a.level, "c-" + a.level)}` +
+        `<span class="txt"><span class="h cut" style="display:block">${esc(a.host)}</span><span class="cut c-${a.level}" style="display:block">${esc(W.alertTitle(a))} ${detail ? `<span class="muted">· ${esc(detail)}</span>` : ""}</span></span>${icon("right", "muted")}</button>`;
+    }).join("");
+  }
+
+  function renderHeader() {
+    const h = view === "server" || view === "containers" ? host() : null, n = state.alerts.length;
+    const sum = W.summary(state.hosts);
+    $("title").textContent = view === "server" ? h.name : view === "containers" ? `Containers on ${h.name}`
+      : view === "alerts" ? (n ? `${n} problem${n === 1 ? "" : "s"}` : "Problems") : view === "info" ? "Settings" : sum.text;
+    $("title").className = "cut" + (view === "overview" && sum.level ? ` c-${sum.level}` : "");
+    $("back").hidden = !h;
+    $("back").innerHTML = `${icon("left")}Back`;
+    if (view === "server") $("headRight").innerHTML = `<span class="c-${level(h)}">${esc(W.headline(h) || "All good")}</span>${icon(level(h), "c-" + level(h))}`;
+    else if (view === "containers") $("headRight").innerHTML = h.online ? `<span class="muted">${h.running} of ${h.total} running</span>` : "";
+    else $("headRight").innerHTML = `<span id="clock">${hhmm(new Date())}</span>`;
+    const tab = view === "info" ? "info" : view === "alerts" || (h && serverFrom === "alerts") ? "alerts" : "overview";
+    $("nav").innerHTML = [["overview", "home", "Home"], ["alerts", "warn", n ? `Problems (${n})` : "Problems"], ["info", "settings", "Settings"]].map(([v, ic, label]) =>
+      `<button data-view="${v}" class="${v === tab ? "on" : ""}">${icon(ic, v === "alerts" && n ? "c-warn" : "")}${label}</button>`).join("");
+  }
+
+  // Shown on every page: a frozen screen must never look healthy
+  function renderNotice() {
+    const age = state && state.updated ? Math.round(Date.now() / 1000 - state.updated) : 0;
+    const text = fetchError ? "Can't reach the dashboard service. What you see may be out of date."
+      : age > STALE_S ? `Not updating: this data is ${age < 120 ? `${age} seconds` : `${Math.round(age / 60)} minutes`} old.`
+      : state && state.config_error ? state.config_error : "";
+    $("notice").textContent = text;
+    $("notice").hidden = !text;
   }
 
   function render() {
-    if (!state) return;
-    const s = state.summary;
-    if (view !== "containers") {
-      $("headerRight").innerHTML = `<span class="clock" id="clock"></span>`; tick();
-      $("summary").textContent = `${s.online} of ${s.hosts} hosts online${s.paused ? ` · ${s.paused} paused` : ""} · ${s.running} of ${s.total} containers running`;
-    }
-    const n = state.alerts.length;
-    $("alertsTab").innerHTML = n ? `Alerts <span class="count">${n}</span>` : "Alerts";
-    if (view === "overview") renderOverview();
-    else if (view === "containers") renderContainers();
-    else if (view === "info") renderInfo();
-    else if (view === "wifi" || view === "power" || view === "servers") { /* drawn on touch only, so a periodic redraw never eats a keypress */ }
-    else renderAlerts();
-    const age = state.updated ? Math.round(Date.now() / 1000 - state.updated) : null;
-    const stale = age != null && age > STALE_S;
-    $("updated").innerHTML = age == null ? "" : stale ? `<span class="hl">Data is ${age}s old</span>` : `Updated ${Math.max(0, age)}s ago`;
-    // Visible on every view: a frozen screen must never look healthy
-    const badge = $("staleBadge");
-    badge.textContent = fetchError ? "· service unreachable" : stale ? `· stale (${age}s old)` : "";
-    badge.hidden = !badge.textContent;
+    renderNotice();
+    if (!state || touching) return;
+    if ((view === "server" || view === "containers") && !host()) return show("overview");   // renamed or removed meanwhile
+    if (FULL_VIEWS.includes(view)) return;   // drawn on touch only, so a periodic redraw never eats a keypress
+    renderHeader();
+    ({ overview: renderOverview, server: renderServer, containers: renderContainers, alerts: renderAlerts, info: renderInfo })[view]();
   }
 
-  // ---- Pi info panel (the Pi that runs this dashboard)
-  let piState = null, piError = false, lastView = "overview";
+  // ---- settings, and the status of the Pi that runs this dashboard
+  let piState = null, piError = false;
   const sigLabel = (d) => d == null ? "" : d >= -50 ? "excellent" : d >= -60 ? "good" : d >= -70 ? "fair" : "weak";
   const kv = (k, v, cls) => `<div class="kv"><span>${esc(k)}</span><span class="${cls || ""}">${esc(v ?? "—")}</span></div>`;
 
@@ -458,10 +436,9 @@
       if (!r.ok) throw new Error(r.status);
       piState = await r.json(); piError = false;
     } catch (e) { piError = true; }
-    if (view === "info") renderInfo();
+    if (view === "info" || view === "server") render();
   }
   setInterval(() => { if (view === "info") pollPi(); }, POLL_MS);
-  $("infoBtn").addEventListener("click", () => show(PI_VIEWS.includes(view) ? lastView : "info"));
 
   function netRow(n) {
     const wifiNet = n.kind === "wifi";
@@ -481,24 +458,20 @@
     const p = piState, t = p.thresholds || {};
     const fan = p.fan && [p.fan.rpm != null ? `${p.fan.rpm} rpm` : "", p.fan.pct != null ? `${p.fan.pct}%` : ""].filter(Boolean).join(" · ");
     const hw = [
-      metric("CPU", p.cpu != null ? `${Math.round(p.cpu)}%${p.mhz ? ` · ${p.mhz} MHz` : ""}` : "—", p.cpu, p.cpu >= t.cpu_warn),
-      p.mem ? metric("Memory", `${gb(p.mem.used)} / ${gb(p.mem.total)} GB`, p.mem.pct, p.mem.pct >= t.mem_warn) : "",
-      p.disk ? metric("Disk", `${gb(p.disk.used)} / ${gb(p.disk.total)} GB`, p.disk.pct, p.disk.pct >= t.disk_warn) : "",
-      p.temp != null ? metric("Temp", `${p.temp}°C`, p.temp, p.temp >= t.temp_warn) : "",
-      p.fan ? metric("Fan", fan || "on", p.fan.pct) : kv("Fan", "none detected"),
+      meter("CPU", p.cpu != null ? `${Math.round(p.cpu)}%` : "—", p.cpu, p.cpu >= t.cpu_warn),
+      p.mem ? meter("Memory", `${gb(p.mem.used)} of ${gb(p.mem.total)} GB`, p.mem.pct, p.mem.pct >= t.mem_warn) : "",
+      p.disk ? meter("Disk", `${gb(p.disk.used)} of ${gb(p.disk.total)} GB`, p.disk.pct, p.disk.pct >= t.disk_warn) : "",
+      p.temp != null ? meter("Temperature", `${p.temp}°C`, p.temp, p.temp >= t.temp_warn) : "",
+      p.fan ? kv("Fan", fan || "on") : "",
+      p.power ? kv("Power", p.power.text, p.power.level === "ok" ? "" : "hl") : "",
     ].join("");
-    const power = p.power ? kv("Power", p.power.text, p.power.level === "ok" ? "" : "hl") : "";
-    const nets = (p.network || []).map(netRow).join("") || `<div class="muted small">No network interfaces found.</div>`;
-    const buttons = [
-      p.servers_setup === "ready" ? `<button class="btn" data-act="servers">Servers</button>` : "",
-      p.wifi_setup === "ready" ? `<button class="btn" data-act="wifi">Wi-Fi settings</button>` : "",
-      p.power_setup === "ready" ? `<button class="btn" data-act="power">Power</button>` : "",
-    ].join("");
-    const setup = buttons ? `<div class="btnrow">${buttons}</div>`
-      : p.servers_setup === "no_pin" ? `<div class="muted small">Server, Wi-Fi and power settings are off. Set "pin" in config.json to enable them here.</div>` : "";
-    el.innerHTML = `<div class="col"><h3>Hardware</h3><div class="metrics">${hw}</div>${power}</div>
-      <div class="col"><h3>Network</h3><div>${nets}</div>${setup}
-        <h3>System</h3>${kv("Host", p.hostname)}${kv("Model", p.model)}${kv("OS", p.os)}${kv("Uptime", p.uptime)}${kv("Load", p.load1 != null ? `${p.load1} · ${p.cores} cores` : null)}</div>`;
+    const nets = (p.network || []).map(netRow).join("") || `<div class="muted">No network interfaces found.</div>`;
+    const btn = (act, ic, label, setup) => setup === "ready" ? `<button class="btn" data-act="${act}">${icon(ic)}${label}</button>` : "";
+    const buttons = btn("servers", "server", "Servers", p.servers_setup) + btn("wifi", "wifi", "Wi-Fi", p.wifi_setup) + btn("power", "power", "Power", p.power_setup);
+    el.innerHTML = (buttons ? `<div class="setbtns">${buttons}</div>`
+      : `<div class="card" style="flex:none">Server, Wi-Fi and power settings are off. Set "pin" in config.json to use them here.</div>`) +
+      `<div class="cols"><div class="card"><h3>This Raspberry Pi</h3>${hw}</div><div class="card"><h3>Network</h3>${nets}</div></div>` +
+      `<div class="card" style="flex:none">${kv("Name", p.hostname)}${kv("Model", p.model)}${kv("System", p.os)}${kv("Up for", p.uptime)}${kv("Load", p.load1 != null ? `${p.load1} · ${p.cores} cores${p.mhz ? ` · ${p.mhz} MHz` : ""}` : null)}</div>`;
   }
   $("info").addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
@@ -718,7 +691,7 @@
   const FIELDS = [["name", "Name", 32], ["address", "IP address or host name", 253], ["port", "Port", 5]];
   let srv = null;
   function serversReset() {
-    srv = { step: "pin", pin: "", msg: "", good: false, busy: false, list: [], target: null, field: "name", shift: false, sym: false,
+    srv = { step: "pin", pin: "", msg: "", good: false, busy: false, list: [], target: null, quick: null, field: "name", shift: false, sym: false,
             form: { name: "", address: "", port: DEFAULT_PORT } };
   }
   serversReset();
@@ -743,7 +716,16 @@
   const formBody = () => ({ name: srv.form.name, address: srv.form.address, port: Number(srv.form.port) });
 
   async function serversOpen() {
-    if (await serversApi("list")) srv.step = "list";
+    const q = srv.quick;
+    if (q) {   // came from a server's page: pause or resume it and go back there
+      const s = srv;
+      if (await serversApi("pause", { target: q.name, paused: q.pause })) {
+        s.busy = true; renderServers();
+        await new Promise((r) => setTimeout(r, 1200));   // the Pi applies it right away; wait for the fresh data
+        await poll();
+        if (s === srv) return show("server");
+      }
+    } else if (await serversApi("list")) srv.step = "list";
     renderServers();
   }
   async function serversSave() {
@@ -781,7 +763,7 @@
     const s = srv, el = $("servers"), back = `<button class="btn" data-s="back">Back</button>`;
     const note = `<div class="note${s.busy ? "" : s.good ? " good" : " bad"}">${esc(s.msg)}</div>`;
     const scroll = (el.querySelector(".wlist") || {}).scrollTop || 0;
-    if (s.step === "pin") el.innerHTML = pinHtml("Servers", back, s, "Checking the PIN…");
+    if (s.step === "pin") el.innerHTML = pinHtml(s.quick ? `${s.quick.pause ? "Pause" : "Resume"} ${s.quick.name}` : "Servers", back, s, "Checking the PIN…");
     else if (s.step === "list") {
       el.innerHTML = `<div class="wtitle"><span>Servers</span><span><button class="btn" data-s="add">Add server</button>${back}</span></div>` +
         (s.msg ? note : "") +
@@ -841,7 +823,7 @@
     if (act === "field") { s.field = b.dataset.f; return renderServers(); }
     s.msg = "";
     if (act === "back") {
-      if (s.step !== "form") return show("info");
+      if (s.step !== "form") return show(s.quick ? "server" : "info");
       s.step = "list";
     } else if (act === "remove") s.step = "confirm";
     else if (act === "keep") s.step = "form";
@@ -884,13 +866,16 @@
     render();
   }
   setInterval(poll, POLL_MS);
-  setInterval(render, 1000 * 5);
-  poll();
-  // Optional deep link (e.g. http://pi:8080/#alerts), handy for screenshots
-  const startView = location.hash.slice(1);
+  setInterval(render, POLL_MS);
+  // Optional deep link (e.g. http://pi:8080/#alerts, or #server=nas), handy for screenshots
+  const [startView, startHost] = decodeURIComponent(location.hash.slice(1)).split("=");
   // The kiosk hides the mouse pointer; /#servers is meant to be opened on a computer too
   if (startView === "servers") document.body.classList.add("pointer");
-  show(["containers", "alerts", ...PI_VIEWS].includes(startView) ? startView : "overview");
+  poll().then(() => {
+    if (startHost) selectedHost = startHost;
+    const needsHost = startView === "server" || startView === "containers";
+    show(document.querySelector(".view#" + CSS.escape(startView || "overview")) && (!needsHost || (state && host())) ? startView || "overview" : "overview");
+  });
 })();
 </script>
 </body>

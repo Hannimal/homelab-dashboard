@@ -13,12 +13,12 @@ A small status screen for a 5" Raspberry Pi display. Each Docker server runs a G
 Nothing to compile and no pip packages: the agent is the official `nicolargo/glances` image, and the Pi side is plain Python 3 plus one HTML file.
 
 <p>
-  <img src="docs/screenshot-overview.png" alt="Overview: one column per server with CPU, memory, disk and temperature" width="49%">
-  <img src="docs/screenshot-containers.png" alt="Containers: per-server list with problems first" width="49%">
+  <img src="docs/screenshot-home.png" alt="Home: one tile per server with its main problem, CPU, memory and disk" width="49%">
+  <img src="docs/screenshot-containers.png" alt="Containers of one server, problems first" width="49%">
 </p>
 <p>
-  <img src="docs/screenshot-alerts.png" alt="Alerts: everything that needs attention" width="49%">
-  <img src="docs/screenshot-info.png" alt="Pi info: CPU, memory, disk, temperature, fan, Ethernet and Wi-Fi" width="49%">
+  <img src="docs/screenshot-server.png" alt="One server: CPU, memory, disk, temperature and containers" width="49%">
+  <img src="docs/screenshot-settings.png" alt="Settings: Servers, Wi-Fi and Power, and the Pi's own status" width="49%">
 </p>
 
 _Screenshots use the built-in demo data (`python3 server.py --demo`), at the screen's native 800×480._
@@ -93,25 +93,25 @@ If you'd rather push your local checkout straight to a machine over SSH, use `de
 
 ## Using the screen
 
-- **Overview** shows one column per server with CPU, memory, the fullest disk, container count and CPU temperature. Tap a server to see its containers. With five or more servers the columns become two rows of smaller cards; more than eight scroll.
-- **Containers** lists every container on the selected server, with problems at the top. Tap the server names at the top to switch.
-- **Alerts** lists everything that needs attention.
-- **The round "i" button** next to the clock opens the Pi's own status: CPU (with clock speed), memory, disk, temperature, fan, power or under-voltage warnings, Ethernet link and speed, Wi-Fi network, signal and bit rate, IP addresses, model, OS, uptime and load. Tap it again to go back. It reads the Pi that runs the dashboard, not your servers. Fan and power only appear when the Pi exposes them (Pi 4 and 5 with the official fan).
-- **Wi-Fi settings** (button in that panel) lets you pick a network and type its password on the screen. See [Changing Wi-Fi from the screen](#changing-wi-fi-from-the-screen).
-- The screen goes back to Overview after 90 seconds without a touch.
+- **Home** shows one tile per server: what is wrong, in plain words, plus CPU, memory and the fullest disk. The line at the top says how many servers need attention. Up to eight servers fit on the screen; more than that scroll.
+- **Tap a server** for its own page: CPU, memory, every disk, temperature, uptime and how many containers run. **Pause monitoring** is here too (it asks for the PIN).
+- **See containers** on that page lists the server's containers, problems first. Tap one to see its CPU, memory and uptime.
+- **Problems** lists everything that needs attention. Tap a problem to go to its server.
+- **Settings** has the Servers, Wi-Fi and Power pages, and the status of the Pi that runs the dashboard: CPU, memory, disk, temperature, fan, under-voltage warnings, Ethernet and Wi-Fi details, model, system, uptime and load. Fan and power only appear when the Pi exposes them (Pi 4 and 5 with the official fan).
+- The screen goes back to Home after 90 seconds without a touch.
 
-A server turns amber ("Attention") when any of these happen:
+A server turns amber when any of these happen:
 
 - CPU, memory, disk or temperature passes a threshold.
 - A container is exited, restarting or dead.
 
-It turns red ("Offline") when its agent stops answering. If the data stops updating, or the Pi service can't be reached, a red "stale" or "service unreachable" note appears next to the title on every screen.
+It turns red when its agent stops answering. If the data stops updating, or the Pi service can't be reached, a red bar under the title says so.
 
 ## Adding servers from the screen
 
-Install the agent on the new server first (`./install.sh server <Pi's IP>`), then on the screen: **i → Servers → PIN → Add server**. Type a name and an IP address or host name, tap **Test** to check that the agent answers, then **Save**. It appears within a few seconds. Tap a server in the list to change, pause or remove it.
+Install the agent on the new server first (`./install.sh server <Pi's IP>`), then on the screen: **Settings → Servers → PIN → Add server**. Type a name and an IP address or host name, tap **Test** to check that the agent answers, then **Save**. It appears within a few seconds. Tap a server in the list to change, pause or remove it.
 
-**Pause** stops checking a server until you tap **Resume**, for example during maintenance or when a remote site is down on purpose. It stays on the overview with a grey "Paused" tag, raises no alerts and is left out of the online count. The pause survives a restart.
+**Pause** stops checking a server until you tap **Resume**, for example during maintenance or when a remote site is down on purpose. It stays on the home screen, marked "Paused", raises no alerts and is left out of the online count. The pause survives a restart.
 
 The page needs a `pin` in `/opt/homelab-dashboard/config.json`. If you use Wi-Fi settings or the power menu you already have one. Otherwise add it by hand, digits only; no reinstall flag is needed.
 
@@ -138,7 +138,7 @@ This needs **NetworkManager** (the default on Raspberry Pi OS Bookworm and newer
 2. runs the dashboard service as a dedicated login-less user and installs one polkit rule (`/etc/polkit-1/rules.d/50-homelab-dashboard-wifi.rules`) that lets only that user scan for and join Wi-Fi networks. NetworkManager asks polkit before accepting a change, and this is what makes it say yes without root,
 3. installs `iw`, so the info panel can show the network name and signal.
 
-On the screen: **i → Wi-Fi settings → PIN → choose a network → type the password → Connect**. Hidden networks are under "Other network…". Open networks connect straight away. Wrong PINs lock the feature for a minute after five tries, and leaving the screen forgets the PIN and password.
+On the screen: **Settings → Wi-Fi → PIN → choose a network → type the password → Connect**. Hidden networks are under "Other network…". Open networks connect straight away. Wrong PINs lock the feature for a minute after five tries, and leaving the screen forgets the PIN and password.
 
 Without `--wifi` there is no Wi-Fi button. Ethernet is never touched, so a bad Wi-Fi change can't lock you out of SSH if the cable is plugged in.
 
@@ -154,7 +154,7 @@ Off by default. To turn it on, install with `--power` (add `--wifi` too if you u
 
 The installer asks for the **PIN** if none is set yet, runs the service as a dedicated login-less user, and installs one polkit rule (`/etc/polkit-1/rules.d/50-homelab-dashboard-power.rules`). That rule lets only that user reboot or power off the machine and restart the `homelab-dashboard` service, and nothing else.
 
-On the screen: **i → Power → PIN**, then choose **Reboot**, **Shut down**, **Restart dashboard** or **Reload this page**. Reboot, shut down and restart ask you to confirm first, so a stray tap can't do anything. After a shutdown the Pi stays off until you unplug and replug the power (or press its power button). "Restart dashboard" is handy after changing `listen` or `port`. "Reload this page" needs no permissions.
+On the screen: **Settings → Power → PIN**, then choose **Reboot**, **Shut down**, **Restart dashboard** or **Reload this page**. Reboot, shut down and restart ask you to confirm first, so a stray tap can't do anything. After a shutdown the Pi stays off until you unplug and replug the power (or press its power button). "Restart dashboard" is handy after changing `listen` or `port`. "Reload this page" needs no permissions.
 
 Wrong PINs lock Wi-Fi settings and the power menu together for a minute after five tries. If a power action says "Not allowed yet", the polkit rule isn't installed: re-run the installer with `--power`. To remove the feature, delete that rules file and re-install without the flag.
 
@@ -210,7 +210,7 @@ Edit it on the Pi with `sudo nano /opt/homelab-dashboard/config.json`. Changes a
 
 A `pi/config.json` in the cloned repo (git-ignored) is only read when you run the installer, which copies it into `/opt`. Editing that copy does nothing until you re-run the installer; edit the one in `/opt` instead.
 
-If you save invalid JSON, such as a missing quote or a trailing comma, the dashboard keeps running on the last good settings and shows the error in red at the bottom of the screen.
+If you save invalid JSON, such as a missing quote or a trailing comma, the dashboard keeps running on the last good settings and shows the error in a red bar at the top of the screen.
 
 **Extra data disks.** The agent sees the server's root disk automatically. To include another disk such as `/mnt/data`, uncomment the example volume line in `/opt/homelab-agent/docker-compose.yml` on that server. Then run `docker compose up -d` in that folder.
 
@@ -296,8 +296,9 @@ shellcheck -S warning deploy.sh install.sh pi/*.sh servers/*.sh
 | `pi/install-pi.sh`, `pi/diagnose.sh` | Pi installer and health check |
 | `install.sh` | Install or update a machine from GitHub (clones the repo, runs the installer) |
 | `deploy.sh` | Push your local checkout to a machine over SSH and install |
+| `pi/web/words.js` | The plain wording for alerts and states (tested in Node) |
 | `pi/web/screen.js`, `pi/screen-power.sh` | Sleep rules (tested in Node) and the helper that switches the real display |
-| `docs/` | Screenshots used in this README (taken from `--demo`, with deep links such as `/#info`, `/#alerts`) |
+| `docs/` | Screenshots used in this README (taken from `--demo`, with deep links such as `/#info`, `/#server=node-01`) |
 | `tests/` | Unit tests for the aggregator |
 | `.github/workflows/ci.yml` | Runs the tests, ShellCheck and a compose-file check |
 
