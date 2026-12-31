@@ -91,6 +91,10 @@ To pin a version, set `REPO_REF` to a branch or tag (default `main`), for exampl
 
 If you'd rather push your local checkout straight to a machine over SSH, use `deploy.sh` (see [Working on the code](#working-on-the-code)).
 
+### Replacing a dead SD card
+
+Follow [docs/rebuild.md](docs/rebuild.md).
+
 ## Using the screen
 
 - **Overview** shows one tile per server: what is wrong, in plain words, the number of problems, plus CPU, memory and the fullest disk. The strip on the left is green when all is well, amber for a problem, red when offline and grey when paused. The line at the top counts the servers in each state. Up to eight servers fit on the screen; more than that scroll.
