@@ -36,6 +36,18 @@ Below, `you` is your user on the Pi and `192.168.1.50` is the Pi's address.
 
 9. On the screen, add any remaining servers under **Settings → Servers**.
 
+## Fan control
+
+If you have a fan with a control wire on GPIO14, it can run flat out on a new card: the serial console uses the same pin and holds it high. A two-wire fan on 5V and ground can't be controlled by software.
+
+To switch the fan on only from 60 °C, run this on the Pi. It turns off the serial console, sets up the fan and reboots:
+
+```bash
+sudo raspi-config nonint do_serial_cons 1 && sudo raspi-config nonint do_serial_hw 1 && sudo raspi-config nonint do_fan 0 14 60 && sudo reboot
+```
+
+Leave the serial console on if you use it, and put the fan's control wire on another pin instead.
+
 ## Check it
 
 - `/opt/homelab-dashboard/diagnose.sh` on the Pi checks each piece and prints the fix.
