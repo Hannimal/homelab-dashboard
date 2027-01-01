@@ -1,0 +1,16 @@
+services:
+  nas-agent:
+    build: .
+    image: homelab-nas-agent
+    container_name: nas-agent
+    restart: unless-stopped
+    user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
+    ports:
+      - "61210:61210"
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

@@ -44,14 +44,14 @@ if [ -n "$FORCE_CONSOLE" ] || { ! command -v labwc >/dev/null && ! command -v wa
   HEADLESS=1
   echo "   No desktop found - installing the minimal kiosk mode (cage + Chromium)"
 fi
-sudo apt-get install -y -qq --no-install-recommends python3 curl "$BROWSER_PKG" ${HEADLESS:+cage}
+sudo apt-get install -y -qq --no-install-recommends python3 curl snmp "$BROWSER_PKG" ${HEADLESS:+cage}
 sudo apt-get install -y -qq brightnessctl wlr-randr 2>/dev/null || echo "   (brightnessctl / wlr-randr not available; screen sleep will only black out the page)"
 sudo apt-get install -y -qq iw 2>/dev/null || echo "   (iw not available; the info panel will show less Wi-Fi detail)"
 sudo apt-get install -y -qq fonts-inter 2>/dev/null || echo "   (fonts-inter not available; using the system font)"
 
 echo "==> Copying files to $DEST"
 sudo mkdir -p "$DEST/web"
-sudo cp "$SRC/server.py" "$SRC/kiosk.sh" "$SRC/start-kiosk.sh" "$SRC/screen-power.sh" "$SRC/diagnose.sh" "$DEST/"
+sudo cp "$SRC/server.py" "$SRC/qnap.py" "$SRC/kiosk.sh" "$SRC/start-kiosk.sh" "$SRC/screen-power.sh" "$SRC/diagnose.sh" "$DEST/"
 sudo cp "$SRC"/web/* "$DEST/web/"
 # deploy.sh sends a VERSION file; an install from a git checkout works it out here.
 if [ -f "$SRC/VERSION" ]; then cat "$SRC/VERSION"; else bash "$SRC/version.sh" 2>/dev/null || echo unknown; fi |

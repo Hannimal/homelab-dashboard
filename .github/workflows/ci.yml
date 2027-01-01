@@ -14,8 +14,8 @@ jobs:
       - name: Screen sleep logic tests
         run: node --test tests/*.test.js
       - name: ShellCheck
-        run: shellcheck -S warning deploy.sh install.sh pi/*.sh servers/*.sh
+        run: shellcheck -S warning deploy.sh install.sh pi/*.sh servers/*.sh nas-agent/*.sh
       - name: Validate compose file
-        run: docker compose -f servers/docker-compose.yml config -q
+        run: docker compose -f servers/docker-compose.yml config -q && docker compose -f nas-agent/docker-compose.yml config -q
       - name: Validate example config
         run: python3 -c "import json;json.load(open('pi/config.example.json'))"
