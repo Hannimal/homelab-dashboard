@@ -41,7 +41,7 @@ chmod +x install.sh
 
 If `less` ever shows `[1]+ Stopped`, it was suspended by Ctrl+Z. Type `fg`, then `q`.
 
-For reproducible installs, pin a release tag instead of following `main`: `REPO_REF=v1.1.0 ./install.sh ...`
+The installer follows `main`. To stay on another branch or a tag, see [Updating](#updating).
 
 ### 1. Each of the 3 servers
 
@@ -83,7 +83,7 @@ Run the same command again on any machine. It fast-forwards the clone, reinstall
 ./install.sh server 192.168.1.50
 ```
 
-To pin a version, set `REPO_REF` to a branch or tag (default `main`), for example `REPO_REF=v1.1.0 ./install.sh pi`. `INSTALL_DIR` changes where the clone lives.
+To follow something other than `main`, set `REPO_REF` to a branch or tag that exists in the repo: `REPO_REF=<branch-or-tag> ./install.sh pi`. `INSTALL_DIR` changes where the clone lives.
 
 **Using a private fork?** Set `REPO_URL` to your fork and give git access with a read-only fine-grained token (`REPO_TOKEN=github_pat_...`), an SSH deploy key (`REPO_URL=git@github.com:you/homelab-dashboard.git`), or `gh auth login`. A token is used for the clone only and is never saved in the clone's settings.
 
@@ -101,7 +101,7 @@ For a replacement card, follow [the rebuild guide](docs/rebuild.md). Use `restor
 
 - **Overview** shows one tile per server: what is wrong, in plain words, the number of problems, plus CPU, memory and the fullest disk. The strip on the left is green when all is well, amber for a problem, red when offline and grey when paused. The line at the top counts the servers in each state. Up to eight servers fit on the screen; more than that scroll.
 - **Tap a server** for its own page: CPU, memory, every disk, temperature, uptime, its current problems and how many containers run. **Pause monitoring** is here too (it asks for the PIN).
-- **See containers** on that page lists the server's containers, problems first. Tap one to see its CPU, memory and uptime.
+- **Containers** on that page lists the server's containers, problems first. Tap one to see its CPU, memory and uptime.
 - **Problems** lists everything that needs attention. Tap a problem to go to its server.
 - **Settings** has the Servers, Wi-Fi and Power pages, and the status of the Pi that runs the dashboard: CPU, memory, disk, temperature, fan, under-voltage warnings, Ethernet and Wi-Fi details, model, system, uptime and load. Fan and power only appear when the Pi exposes them (Pi 4 and 5 with the official fan).
 - The screen goes back to Overview after 90 seconds without a touch.
@@ -109,7 +109,7 @@ For a replacement card, follow [the rebuild guide](docs/rebuild.md). Use `restor
 A server turns amber when any of these happen:
 
 - CPU, memory, disk or temperature passes a threshold.
-- A container is exited, restarting or dead.
+- A container is in any state other than running normally: stopped, restarting, unhealthy, paused or never started. Containers in `expected_stopped` are ignored.
 
 It turns red when its agent stops answering. If the data stops updating, or the Pi service can't be reached, a red bar under the title says so.
 
@@ -187,15 +187,18 @@ Add a `screen` block to `/opt/homelab-dashboard/config.json` (changes apply with
 | `idle_minutes` | Also sleep after this many minutes without a touch, outside the window. `0` means never. |
 | `wake_seconds` | A touch inside the window wakes the screen for this long, then it sleeps again (5 to 3600, default 60). |
 | `wake_on_alert` | `true` wakes a sleeping screen when a new alert appears, for `wake_seconds`. Default `false`. |
-| `method` | How the real display is switched off: `auto` (try them all), `wlr-randr`, `backlight`, `x11`, `vcgencmd`, or `none` to only black out the page. |
+| `method` | How the real display is switched off: `auto` (try them all), `backlight`, `x11`, `wlr-randr`, `vcgencmd`, or `none` to only black out the page. |
 
 **How it works.** The dashboard page covers itself in black on your schedule, and the first touch wakes it (that touch doesn't press anything underneath). That part works on any display. A small helper (`screen-power.sh`, started with the kiosk) then also tries to switch the real display or backlight off, which saves power and stops a lit-up black panel glowing in a dark room. Whether the helper can do that depends on your screen and compositor:
 
 - `backlight`: panels that expose a backlight (many DSI screens). Needs `brightnessctl`, which the installer adds.
+- `x11`: X11 sessions.
 - `wlr-randr`: Wayland compositors with output management (labwc, wayfire). Not every minimal kiosk compositor supports it.
-- `x11` and `vcgencmd`: X11 sessions and the older firmware driver.
+- `vcgencmd`: the older firmware driver.
 
-With `"method": "auto"` it tries them in that order and remembers the one that works. **Check which one did:** `cat ~/.cache/homelab-screen.log` on the Pi, or run `/opt/homelab-dashboard/diagnose.sh`. If the log says none worked, the screen still goes black, but the backlight stays on. Set `"method": "none"` to stop the helper trying.
+With `"method": "auto"` it tries them in that order and remembers the first one whose command succeeds. **Check which one did:** `cat ~/.cache/homelab-screen.log` on the Pi, or run `/opt/homelab-dashboard/diagnose.sh`. If the log says none worked, the screen still goes black, but the backlight stays on. Set `"method": "none"` to stop the helper trying.
+
+**Panel still glows while asleep?** Some DSI panels accept a backlight level of 0 but stay lit, so `auto` settles on `backlight` and the log looks fine. Set `"method": "wlr-randr"` to switch the whole output off instead. `auto` tries `backlight` first because switching the output off has left Chromium with a grey screen on wake; if the page stops reporting, the helper restarts the browser and says so in the log.
 
 **It can't leave you with a dark screen.** The page reports its state every 30 seconds. If the browser crashes or the service stops, the helper switches the display back on within about two minutes, and it also switches it on when it exits.
 
@@ -220,7 +223,7 @@ The installer keeps the live config on updates, even if a stale `pi/config.json`
 
 If you save invalid JSON, such as a missing quote or a trailing comma, the dashboard keeps running on the last good settings and shows the error in a red bar at the top of the screen.
 
-**Extra data disks.** The agent sees the server's root disk automatically. To include another disk such as `/mnt/data`, uncomment the example volume line in `/opt/homelab-agent/docker-compose.yml` on that server. Then run `docker compose up -d` in that folder.
+**Extra data disks.** The agent sees the server's root disk automatically. To include another disk such as `/mnt/data`, uncomment the example volume line in `/opt/homelab-agent/docker-compose.yml` on that server. Then run `docker compose up -d` in that folder. Updating the agent replaces this file, so make the change again after each update.
 
 ## The Waveshare 5" display
 
@@ -241,6 +244,7 @@ The dashboard scales itself to fit whatever resolution the screen reports, so it
 | No temperature shown | That machine exposes no CPU sensor to Glances. This is common in VMs, and harmless. |
 | Kiosk didn't open after reboot | Over SSH, run `/opt/homelab-dashboard/diagnose.sh`. It checks each piece and prints the fix. The kiosk's own log is `~/.cache/homelab-kiosk.log`. |
 | Pi has a desktop installed but you want the console kiosk | `./install.sh pi --console` |
+| Screen still glows while asleep | Set `"method": "wlr-randr"` in the `screen` block, see [Turning the screen off on a timer](#turning-the-screen-off-on-a-timer). |
 | Screen goes black after a while | `sudo raspi-config` → Display Options → Screen Blanking → No |
 
 ## Security notes
@@ -257,7 +261,7 @@ This project is meant for a **trusted home network**. What that means in practic
 | Power menu (opt-in, `--power`) | Can **reboot or power off the Pi** and restart the dashboard service. Worst case someone with the PIN switches it off | Same protections as Wi-Fi setup: off until a PIN is set, only requests from the Pi itself, shared lockout after five wrong PINs, and a confirm step on screen. The commands are a fixed list (`systemctl reboot`, `poweroff`, `restart` of its own unit), nothing from a request is ever put on a command line, and a polkit rule lets only the service user do exactly these things. Each use is logged to the journal. |
 | Server list (`POST /api/servers`) | Changes which addresses the Pi polls. Worst case someone with the PIN hides a server or points the Pi at another address | Same protections as Wi-Fi setup: off until a PIN is set, only requests from the Pi itself, shared lockout. Addresses are limited to host names and IPv4. The list is saved in the service's own state folder; `config.json` stays read-only to it. |
 | Wi-Fi changes (opt-in, `--wifi`) | Can change the Pi's network. Anyone who gets past it could join the Pi to another network | Disabled until you set a PIN. Only accepts requests that come from the Pi itself (loopback address, matching `Host` and `Origin`, JSON only), so other machines on the LAN and DNS-rebinding web pages are refused even if you set `listen` to `0.0.0.0`. PIN is compared in constant time, with a one-minute lockout after five wrong tries. The password goes to NetworkManager on stdin, never on a command line, and is never logged. The service then runs as a fixed user that polkit lets scan and join networks (four NetworkManager actions, nothing else); the PIN is stored in plain text in `config.json`. |
-| `install.sh` | Runs repository code with `sudo` | Read it before running, pin `REPO_REF` to a release tag, or review changes after `git pull`. Tokens are never written into the clone's remote URL. |
+| `install.sh` | Runs repository code with `sudo` | Read it before running, set `REPO_REF` to a tag you have reviewed, or review changes after `git pull`. Tokens are never written into the clone's remote URL. |
 
 What is **not** in this repo: no credentials, tokens or keys of any kind. Your real `pi/config.json` (which holds your server IPs) is git-ignored. Only `config.example.json` with placeholder addresses is tracked.
 
@@ -323,7 +327,7 @@ sudo systemctl daemon-reload
 ```
 
 - **Server:** `cd /opt/homelab-agent && sudo docker compose down && sudo rm -rf /opt/homelab-agent`
-- **Pi:** `sudo systemctl disable --now homelab-dashboard && sudo rm -rf /opt/homelab-dashboard /var/lib/homelab-dashboard /var/lib/private/homelab-dashboard /etc/systemd/system/homelab-dashboard.service`, then remove the "homelab-dashboard kiosk" block from `~/.profile` (Lite) or the `kiosk.sh` line from `~/.config/labwc/autostart` (desktop).
+- **Pi:** `sudo systemctl disable --now homelab-dashboard && sudo rm -rf /opt/homelab-dashboard /var/lib/homelab-dashboard /var/lib/private/homelab-dashboard /etc/systemd/system/homelab-dashboard.service`, then remove the "homelab-dashboard kiosk" block from `~/.profile` (Lite) or the `kiosk.sh` line from `~/.config/labwc/autostart` (desktop). If you used `--wifi` or `--power`, also remove the polkit rules and the service user: `sudo rm -f /etc/polkit-1/rules.d/50-homelab-dashboard-*.rules && sudo userdel homelab-dashboard`. Last, remove the config group: `sudo groupdel homelab-config`.
 
 ## License
 
