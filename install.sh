@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install or update the home lab dashboard straight from GitHub.
 #
-#   ./install.sh pi     [--demo] [--console]    # on the Raspberry Pi (as your normal user)
+#   ./install.sh pi     [--demo] [--console] [--wifi] [--power] [--fan]
+#                                               # on the Raspberry Pi (as your normal user)
 #   ./install.sh server [PI_IP]                 # on each Docker server (as your normal user; uses sudo)
 #
 # Clones the repo into ~/homelab-dashboard-src (or fast-forwards it when it is
@@ -21,7 +22,7 @@ REPO_URL="${REPO_URL:-https://github.com/Hannimal/homelab-dashboard.git}"
 REPO_REF="${REPO_REF:-main}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/homelab-dashboard-src}"
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 target="${1:-}"
 [ -n "$target" ] || usage
 shift

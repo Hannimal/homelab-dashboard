@@ -8,6 +8,7 @@
 #   ./install-pi.sh --console # use the no-desktop kiosk even if a desktop is installed
 #   ./install-pi.sh --wifi    # let the screen's Wi-Fi settings change networks (needs NetworkManager)
 #   ./install-pi.sh --power   # let the screen's power menu reboot, shut down and restart (PIN-protected)
+#   ./install-pi.sh --fan     # let the screen set the temperature at which a GPIO fan switches on
 set -euo pipefail
 
 DEST=/opt/homelab-dashboard
@@ -16,13 +17,15 @@ DEMO_FLAG=""
 FORCE_CONSOLE=""
 WIFI=""
 POWER=""
+FAN=""
 for arg in "$@"; do
   case "$arg" in
     --demo) DEMO_FLAG=" --demo" ;;
     --console) FORCE_CONSOLE=1 ;;   # no-desktop kiosk even if a desktop is installed
     --wifi) WIFI=1 ;;
     --power) POWER=1 ;;
-    *) echo "Unknown option: $arg (use --demo, --console, --wifi and/or --power)" >&2; exit 1 ;;
+    --fan) FAN=1 ;;
+    *) echo "Unknown option: $arg (use --demo, --console, --wifi, --power and/or --fan)" >&2; exit 1 ;;
   esac
 done
 
@@ -51,7 +54,7 @@ sudo apt-get install -y -qq fonts-inter 2>/dev/null || echo "   (fonts-inter not
 
 echo "==> Copying files to $DEST"
 sudo mkdir -p "$DEST/web"
-sudo cp "$SRC/server.py" "$SRC/qnap.py" "$SRC/kiosk.sh" "$SRC/start-kiosk.sh" "$SRC/screen-power.sh" "$SRC/diagnose.sh" "$DEST/"
+sudo cp "$SRC/server.py" "$SRC/qnap.py" "$SRC/fan.py" "$SRC/kiosk.sh" "$SRC/start-kiosk.sh" "$SRC/screen-power.sh" "$SRC/diagnose.sh" "$DEST/"
 sudo cp "$SRC"/web/* "$DEST/web/"
 # deploy.sh sends a VERSION file; an install from a git checkout works it out here.
 if [ -f "$SRC/VERSION" ]; then cat "$SRC/VERSION"; else bash "$SRC/version.sh" 2>/dev/null || echo unknown; fi |
@@ -70,7 +73,7 @@ RUN_AS="DynamicUser=yes"
 # login-less account. Once a rule from an earlier run exists the account is kept, so updating without
 # the flags does not quietly switch a feature off.
 CONTROLS=""
-if [ -n "$WIFI" ] || [ -n "$POWER" ] ||
+if [ -n "$WIFI" ] || [ -n "$POWER" ] || [ -n "$FAN" ] ||
    sudo test -f /etc/polkit-1/rules.d/50-homelab-dashboard-wifi.rules ||
    sudo test -f /etc/polkit-1/rules.d/50-homelab-dashboard-power.rules; then
   CONTROLS=--controls
@@ -138,6 +141,42 @@ polkit.addRule(function(action, subject) {
 });
 RULES_EOF
   fi
+fi
+
+# The service can't write config.txt. This root helper changes only the fan temperature in it, when the
+# service asks through fan.json. Once installed it is kept up to date without the flag.
+if [ -n "$FAN" ] || [ -f /etc/systemd/system/homelab-dashboard-fan.path ]; then
+  echo "==> Setting up fan control"
+  if ! grep -qs '^[[:space:]]*dtoverlay=gpio-fan' /boot/firmware/config.txt /boot/config.txt; then
+    echo "   No GPIO fan is set up yet. See \"Fan control\" in docs/rebuild.md."
+  fi
+  sudo tee /etc/systemd/system/homelab-dashboard-fan.service >/dev/null << EOF
+[Unit]
+Description=Apply the dashboard's fan temperature to config.txt
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B $DEST/fan.py
+ProtectSystem=strict
+ReadWritePaths=-/boot
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+EOF
+  sudo tee /etc/systemd/system/homelab-dashboard-fan.path >/dev/null << 'EOF'
+[Unit]
+Description=Watch for a new fan temperature from the dashboard
+
+[Path]
+PathChanged=/var/lib/homelab-dashboard/fan.json
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now homelab-dashboard-fan.path
 fi
 
 echo "==> Creating the homelab-dashboard service"

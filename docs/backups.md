@@ -2,12 +2,13 @@
 
 The installer puts the tools in `/opt/homelab-dashboard` and installs a **disabled** timer on first install. Updates keep its current state. Configure this **before** an SD card fails. For a replacement card, see [Rebuild the Pi](rebuild.md).
 
-Each run checks and encrypts two files together.
+Each run checks and encrypts up to three files together.
 
 - `/opt/homelab-dashboard/config.json` contains the PIN, hosts, thresholds and screen settings.
 - `/var/lib/homelab-dashboard/servers.json` records on-screen changes, pauses and order. A missing file means no saved edits. An invalid file fails the backup.
+- `/var/lib/homelab-dashboard/settings.json` holds the values saved on the Dashboard settings page. It may be missing too. The fan temperature lives in the OS's `config.txt`, so it is not included.
 
-The versioned snapshot preserves the JSON text. Both files must be UTF-8, at most 1 MiB each, with unique keys, valid host lists and supported settings. The kiosk and restore checks require IPv4 loopback access. Use `127.0.0.1` (default) or `localhost`. The wildcard `0.0.0.0` or empty string also works but exposes the dashboard on the network. The server list needs both `base` and `hosts`. Backups exclude OS configuration, Wi-Fi credentials, polkit rules, SSH keys and the recovery key. Record your installation flags and network setup separately.
+The versioned snapshot preserves the JSON text. Each file must be UTF-8, at most 1 MiB each, with unique keys, valid host lists and supported settings. The kiosk and restore checks require IPv4 loopback access. Use `127.0.0.1` (default) or `localhost`. The wildcard `0.0.0.0` or empty string also works but exposes the dashboard on the network. The server list needs both `base` and `hosts`. Backups exclude OS configuration, Wi-Fi credentials, polkit rules, SSH keys and the recovery key. Record your installation flags and network setup separately.
 
 ## 1. Keep the decryption key off the Pi
 

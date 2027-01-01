@@ -103,7 +103,7 @@ For a replacement card, follow [the rebuild guide](docs/rebuild.md). Use `restor
 - **Tap a server** for its own page: CPU, memory, every disk, temperature, uptime, its current problems and how many containers run. **Pause monitoring** is here too (it asks for the PIN).
 - **Containers** on that page lists the server's containers, problems first. Tap one to see its CPU, memory and uptime.
 - **Problems** lists everything that needs attention. Tap a problem to go to its server.
-- **Settings** has the Servers, Wi-Fi and Power pages, and the status of the Pi that runs the dashboard: CPU, memory, disk, temperature, fan, under-voltage warnings, Ethernet and Wi-Fi details, model, system, uptime and load. Fan and power only appear when the Pi exposes them (Pi 4 and 5 with the official fan).
+- **Settings** has the [Dashboard](#changing-settings-on-the-screen), Servers, Wi-Fi and Power pages, and the status of the Pi that runs the dashboard: CPU, memory, disk, temperature, fan, under-voltage warnings, Ethernet and Wi-Fi details, model, system, uptime and load. Fan and power only appear when the Pi exposes them (Pi 4 and 5 with the official fan).
 - The screen goes back to Overview after 90 seconds without a touch.
 
 A server turns amber when any of these happen:
@@ -226,6 +226,26 @@ With `"method": "auto"` it tries them in that order and remembers the first one 
 **Panel still glows while asleep?** Some DSI panels accept a backlight level of 0 but stay lit, so `auto` settles on `backlight` and the log looks fine. Set `"method": "wlr-randr"` to switch the whole output off instead. `auto` tries `backlight` first because switching the output off has left Chromium with a grey screen on wake; if the page stops reporting, the helper restarts the browser and says so in the log.
 
 **It can't leave you with a dark screen.** The page reports its state every 30 seconds. If the browser crashes or the service stops, the helper switches the display back on within about two minutes, and it also switches it on when it exits.
+
+## Changing settings on the screen
+
+**Settings > Dashboard** (needs the PIN) has three tabs. Change what you like, then tap **Save**.
+
+| Tab | What you can set |
+| --- | --- |
+| Screen | The sleep timetable, sleep when not touched, how long a touch wakes it, wake on a new problem, and how the display is turned off. |
+| Alerts | The CPU, memory, disk, temperature and NAS drive temperature warning levels, how many checks a problem must last, and how often the servers are checked. |
+| Fan | The temperature at which a GPIO fan switches on, see below. |
+
+Screen and alert settings apply within a few seconds. They are saved in `/var/lib/homelab-dashboard/settings.json`, which updates and [backups](docs/backups.md) keep. `config.json` still works: if you edit a value there after saving it on the screen, the file wins.
+
+**Fan.** This is for a fan driven by the `gpio-fan` overlay ([set one up](docs/rebuild.md#fan-control)). Such a fan is only on or off, so there is a switch-on temperature (35 to 75 °C) and no speed. The service has no root access, so turn the control on once:
+
+```bash
+./install.sh pi --console --fan
+```
+
+That installs a small root helper which changes only the fan temperature in `/boot/firmware/config.txt`. The new temperature applies after the Pi restarts. Use your usual flags next to `--fan`. The fan built into a Pi 5 is not covered.
 
 ## Settings (`/opt/homelab-dashboard/config.json` on the Pi)
 

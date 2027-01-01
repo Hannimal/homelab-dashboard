@@ -97,7 +97,7 @@ def unique_keys(pairs):
     return obj
 
 
-def validate_files(config, servers):
+def validate_files(config, servers, settings=None):
     cfg = json.loads(config.decode(), object_pairs_hook=unique_keys)
     validate_config(cfg)
     if servers is not None:
@@ -106,24 +106,30 @@ def validate_files(config, servers):
         validate_hosts(saved["base"])
         validate_hosts(saved["hosts"])
         json.dumps(saved, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    if settings is not None:
+        server.check_overrides(json.loads(settings.decode(), object_pairs_hook=unique_keys))
     return cfg
 
 
-def pack(config, servers):
+NAMES = ("config.json", "servers.json", "settings.json")
+
+
+def pack(config, servers, settings=None):
     # Store the original UTF-8 text, including formatting. null means no screen edits.
-    validate_files(config, servers)
-    obj = {"version": 1, "config.json": config.decode(),
-           "servers.json": servers.decode() if servers is not None else None}
+    validate_files(config, servers, settings)
+    obj = {"version": 2, **{name: data.decode() if data is not None else None
+                            for name, data in zip(NAMES, (config, servers, settings))}}
     return json.dumps(obj, ensure_ascii=False).encode()
 
 
 def unpack(data):
     obj = json.loads(data.decode(), object_pairs_hook=unique_keys)
-    require(isinstance(obj, dict) and set(obj) == {"version", "config.json", "servers.json"})
-    require(type(obj["version"]) is int and obj["version"] == 1)
-    config, servers = obj["config.json"], obj["servers.json"]
-    require(isinstance(config, str) and (servers is None or isinstance(servers, str)))
-    files = config.encode(), servers.encode() if servers is not None else None
+    require(isinstance(obj, dict) and type(obj.get("version")) is int and obj["version"] in (1, 2))
+    names = NAMES[:2] if obj["version"] == 1 else NAMES   # version 1 predates the Settings page
+    require(set(obj) == {"version", *names})
+    texts = [obj.get(name) for name in NAMES]
+    require(isinstance(texts[0], str) and all(t is None or isinstance(t, str) for t in texts))
+    files = tuple(t.encode() if t is not None else None for t in texts)
     require(all(len(data) <= LIMIT for data in files if data is not None))
     return files, validate_files(*files)
 
@@ -166,9 +172,10 @@ def backup():
     directory = state_directory()
     config = read_file(CONFIG)
     servers = read_file(directory / "servers.json", optional=True)
+    settings = read_file(directory / "settings.json", optional=True)
     # servers.json changes by atomic rename. Catch a concurrent manual config edit.
     require(config == read_file(CONFIG))
-    payload = pack(config, servers)
+    payload = pack(config, servers, settings)
     require(SETUP.resolve(strict=True) == SETUP)
     private(SETUP.stat())
     recipient = read_file(SETUP / "recipient.txt", restricted=True).strip()
@@ -238,7 +245,8 @@ def install(files, gid):
     directory = state_directory()
     info = directory.stat()  # use the host mapping, also on id-mapped systemd mounts
     write_file(CONFIG, files[0], (0, gid), 0o640)
-    write_file(directory / "servers.json", files[1], (info.st_uid, info.st_gid), 0o600)
+    for name, data in zip(NAMES[1:], files[1:]):
+        write_file(directory / name, data, (info.st_uid, info.st_gid), 0o600)
 
 
 def save_previous(files):
@@ -246,7 +254,7 @@ def save_previous(files):
     require(SAFETY.resolve(strict=True) == SAFETY)
     private(SAFETY.stat())
     folder = Path(tempfile.mkdtemp(dir=SAFETY))
-    for name, data in zip(("config.json", "servers.json"), files):
+    for name, data in zip(NAMES, files):
         if data is not None:
             write_file(folder / name, data, (0, 0), 0o600)
     print(f"Previous settings saved in {folder}", flush=True)
@@ -289,7 +297,9 @@ def check_health(cfg, servers):
 
 
 def snapshot():
-    return read_file(CONFIG, optional=True), read_file(state_directory() / "servers.json", optional=True)
+    directory = state_directory()
+    return (read_file(CONFIG, optional=True),
+            *(read_file(directory / name, optional=True) for name in NAMES[1:]))
 
 
 def restore(files, cfg, replace):

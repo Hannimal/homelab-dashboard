@@ -33,6 +33,8 @@ class BackupTransport(unittest.TestCase):
         self.config.write_text(json.dumps(cfg))
         self.state = self.root / "servers.json"
         self.state.write_text(json.dumps({"base": cfg["hosts"], "hosts": cfg["hosts"][::-1]}))
+        self.settings = self.root / "settings.json"
+        self.settings.write_text(json.dumps({"poll_seconds": [10, 5]}))
         for filename in ("ssh_config", "id_ed25519", "known_hosts"):
             self.private_file(filename, "unused for local SFTP")
 
@@ -73,7 +75,7 @@ class BackupTransport(unittest.TestCase):
         self.private_file("recipient.txt", subprocess.check_output(["age-keygen", "-y", self.key]).decode())
         archive = self.transfer()
         files, _ = recovery.decrypt(archive, self.key)
-        self.assertEqual(files, (self.config.read_bytes(), self.state.read_bytes()))
+        self.assertEqual(files, (self.config.read_bytes(), self.state.read_bytes(), self.settings.read_bytes()))
         check = [PI / "restore.sh", "--check", "-i", self.key, archive]
         subprocess.run(check, check=True, capture_output=True)
         archive.write_bytes(archive.read_bytes()[:-1])

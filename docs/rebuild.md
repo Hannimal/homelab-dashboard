@@ -54,6 +54,8 @@ To switch the fan on only from 60 °C, run this on the Pi. It turns off the seri
 sudo raspi-config nonint do_serial_cons 1 && sudo raspi-config nonint do_serial_hw 1 && sudo raspi-config nonint do_fan 0 14 60 && sudo reboot
 ```
 
+To change the temperature later from the screen (Settings > Dashboard > Fan), add `--fan` to the install command once.
+
 Leave the serial console on if you use it, and put the fan's control wire on another pin instead.
 
 ## Check it

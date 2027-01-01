@@ -21,7 +21,7 @@ case "$target" in
     stamp="$(mktemp -d)"
     trap 'rm -rf "$stamp"' EXIT
     ./pi/version.sh > "$stamp/VERSION"
-    tar -C pi -czf - web server.py qnap.py kiosk.sh start-kiosk.sh screen-power.sh diagnose.sh \
+    tar -C pi -czf - web server.py qnap.py fan.py kiosk.sh start-kiosk.sh screen-power.sh diagnose.sh \
       config.example.json install-pi.sh install_config.py backup.sh restore.sh recovery.py \
       homelab-dashboard-backup.service homelab-dashboard-backup.timer -C "$stamp" VERSION | ssh "$host" 'rm -rf ~/homelab-dashboard && mkdir -p ~/homelab-dashboard && tar -C ~/homelab-dashboard -xzf -'
     echo "==> Running the installer"

@@ -21,6 +21,7 @@ ADDED = {"name": "added", "address": "other.example", "paused": True}
 CFG = {"hosts": [HOST], "pin": "synthetic-pin", "port": 8765, "screen": {"method": "none"}}
 CONFIG = json.dumps(CFG, indent=2).encode() + b"\n"
 SERVERS = json.dumps({"base": [HOST], "hosts": [ADDED, HOST]}).encode()
+SETTINGS = json.dumps({"screen.off_at": ["22:00", ""], "screen.on_at": ["08:00", ""]}).encode()
 
 
 class Archive(unittest.TestCase):
@@ -61,7 +62,7 @@ class Archive(unittest.TestCase):
                 return r.pack(CONFIG, SERVERS)
 
             with mock.patch.object(r, "run", side_effect=check):
-                self.assertEqual(r.decrypt(archive, key), ((CONFIG, SERVERS), CFG))
+                self.assertEqual(r.decrypt(archive, key), ((CONFIG, SERVERS, None), CFG))
                 key.write_bytes(b"AGE-PLUGIN-EXAMPLE-1ABC\n")
                 with self.assertRaises(ValueError):
                     r.decrypt(archive, key)
@@ -69,18 +70,29 @@ class Archive(unittest.TestCase):
     def test_round_trip_preserves_bytes_and_absence(self):
         for state in (None, SERVERS):
             files, cfg = r.unpack(r.pack(CONFIG, state))
-            self.assertEqual(files, (CONFIG, state))
+            self.assertEqual(files, (CONFIG, state, None))
             self.assertEqual(cfg, CFG)
 
     def test_invalid_or_ambiguous_envelopes(self):
         obj = json.loads(r.pack(CONFIG, SERVERS))
-        for change in ({"version": True}, {"version": 2}, {"../../file": 1},
+        for change in ({"version": True}, {"version": 3}, {"version": 1}, {"../../file": 1},
                        {"servers.json": {}}, {"config.json": "[]"}):
             with self.assertRaises(ValueError):
                 r.unpack(json.dumps({**obj, **change}).encode())
         for data in (b"{}", b'{"a":1,"a":2}', b"incomplete"):
             with self.assertRaises(ValueError):
                 r.unpack(data)
+
+    def test_settings_saved_on_the_screen(self):
+        files, _ = r.unpack(r.pack(CONFIG, None, SETTINGS))
+        self.assertEqual(files, (CONFIG, None, SETTINGS))
+        for bad in (b"[]", b'{"pin": ["1", ""]}', b'{"poll_seconds": [0, 5]}', b'{"poll_seconds": 5}'):
+            with self.assertRaises(ValueError):
+                r.pack(CONFIG, None, bad)
+
+    def test_version_1_backups_still_restore(self):
+        old = {"version": 1, "config.json": CONFIG.decode(), "servers.json": SERVERS.decode()}
+        self.assertEqual(r.unpack(json.dumps(old).encode())[0], (CONFIG, SERVERS, None))
 
     def test_reject_byte_order_mark(self):
         for config, saved in ((b"\xef\xbb\xbf" + CONFIG, None), (CONFIG, b"\xef\xbb\xbf" + SERVERS)):
@@ -124,7 +136,7 @@ class Recovery(unittest.TestCase):
             path.chmod(0o600)
 
     def test_absence_removes_stale_edits_and_saves_previous(self):
-        r.restore((CONFIG, None), CFG, True)
+        r.restore((CONFIG, None, None), CFG, True)
         self.assertFalse(self.saved.exists())
         folder, = r.SAFETY.iterdir()
         self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
@@ -142,8 +154,8 @@ class Recovery(unittest.TestCase):
         r.CONFIG.unlink()
         r.STATE.rename(r.PRIVATE)
         r.STATE.symlink_to(r.PRIVATE)
-        r.restore((CONFIG, SERVERS), CFG, False)
-        self.assertEqual(r.snapshot(), (CONFIG, SERVERS))
+        r.restore((CONFIG, SERVERS, SETTINGS), CFG, False)
+        self.assertEqual(r.snapshot(), (CONFIG, SERVERS, SETTINGS))
         self.assertEqual(stat.S_IMODE(self.saved.stat().st_mode), 0o600)
         self.chown.assert_called_with(mock.ANY, r.PRIVATE.stat().st_uid, r.PRIVATE.stat().st_gid)
         self.assertFalse(r.SAFETY.exists())
@@ -151,7 +163,7 @@ class Recovery(unittest.TestCase):
     def test_refuse_either_existing_file_before_stop(self):
         r.CONFIG.unlink()
         with self.assertRaisesRegex(r.RecoveryError, "--replace"):
-            r.restore((CONFIG, None), CFG, False)
+            r.restore((CONFIG, None, None), CFG, False)
         self.service.assert_not_called()
         self.assertEqual(self.saved.read_bytes(), SERVERS)
 
@@ -159,8 +171,8 @@ class Recovery(unittest.TestCase):
         self.health.side_effect = OSError("unhealthy")
         new = {**CFG, "port": 8181}
         with self.assertRaisesRegex(r.RecoveryError, "reinstated"):
-            r.restore((json.dumps(new).encode(), None), new, True)
-        self.assertEqual(r.snapshot(), (CONFIG, SERVERS))
+            r.restore((json.dumps(new).encode(), None, None), new, True)
+        self.assertEqual(r.snapshot(), (CONFIG, SERVERS, None))
         self.assertEqual(self.service.call_args_list, [mock.call("stop"), mock.call("start")] * 2)
 
     def test_rollback_on_second_file_failure(self):
@@ -173,8 +185,8 @@ class Recovery(unittest.TestCase):
 
         with mock.patch("os.replace", side_effect=fail_once):
             with self.assertRaisesRegex(r.RecoveryError, "reinstated"):
-                r.restore((CONFIG.strip(), SERVERS), CFG, True)
-        self.assertEqual(r.snapshot(), (CONFIG, SERVERS))
+                r.restore((CONFIG.strip(), SERVERS, None), CFG, True)
+        self.assertEqual(r.snapshot(), (CONFIG, SERVERS, None))
 
     def test_reject_foreign_symlinks_hardlinks_and_oversize(self):
         self.saved.unlink()
@@ -199,7 +211,7 @@ class Recovery(unittest.TestCase):
         encrypted = b"age-encryption.org/v1\nsynthetic-ciphertext"
         def transport(cmd, *, data, **kwargs):
             if cmd[0] == "age":
-                self.assertEqual(r.unpack(data)[0], (CONFIG, SERVERS))
+                self.assertEqual(r.unpack(data)[0], (CONFIG, SERVERS, None))
                 return encrypted
             self.assertIn("-oBatchMode=yes", cmd)
             self.assertIn("-oStrictHostKeyChecking=yes", cmd)
@@ -231,7 +243,7 @@ class Recovery(unittest.TestCase):
     @mock.patch("os.umask")
     def test_check_only_and_lock(self, umask):
         argv = ["recovery.py", "restore", "-i", "id", "sample.age"]
-        with mock.patch.object(r, "decrypt", return_value=((CONFIG, None), CFG)), \
+        with mock.patch.object(r, "decrypt", return_value=((CONFIG, None, None), CFG)), \
                 mock.patch.object(sys, "argv", argv + ["--check"]):
             r.main()
         lock = os.open(r.CONFIG.parent, os.O_DIRECTORY | os.O_RDONLY)
@@ -242,4 +254,4 @@ class Recovery(unittest.TestCase):
             with self.assertRaisesRegex(r.RecoveryError, "running"):
                 r.main()
         self.service.assert_not_called()
-        self.assertEqual(r.snapshot(), (CONFIG, SERVERS))
+        self.assertEqual(r.snapshot(), (CONFIG, SERVERS, None))
