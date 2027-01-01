@@ -3,6 +3,7 @@
 #
 #   ./deploy.sh pi     you@192.168.1.50  [--demo] [--console]
 #   ./deploy.sh server you@192.168.1.11  [PI_IP]
+#   ./deploy.sh pbx    root@192.168.1.12 PI_IP [SERVICE...]
 #
 # Replaces the remote folder each time (no nested-folder surprises).
 # Only ship the Pi runtime and installer. Keep local settings and keys off the wire.
@@ -11,7 +12,7 @@ cd "$(dirname "$0")"
 
 target="${1:-}"; host="${2:-}"
 if [ -z "$target" ] || [ -z "$host" ]; then
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 1
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 1
 fi
 shift 2
 
@@ -36,6 +37,13 @@ case "$target" in
     echo "==> Running the installer"
     ssh -t "$host" "cd ~/homelab-nas-agent && sudo ./install.sh $*"
     ;;
+  pbx)
+    echo "==> Copying the PBX agent to $host:~/homelab-pbx-agent"
+    tar -czf - -C pbx-agent agent.py install.sh |
+      ssh "$host" 'rm -rf ~/homelab-pbx-agent && mkdir -p ~/homelab-pbx-agent && tar -C ~/homelab-pbx-agent -xzf -'
+    echo "==> Running the installer"
+    ssh -t "$host" "cd ~/homelab-pbx-agent && if [ \$(id -u) = 0 ]; then ./install.sh $*; else sudo ./install.sh $*; fi"
+    ;;
   server)
     echo "==> Copying servers/ to $host:~/homelab-agent"
     tar -C servers -czf - . | ssh "$host" 'rm -rf ~/homelab-agent && mkdir -p ~/homelab-agent && tar -C ~/homelab-agent -xzf -'
@@ -43,5 +51,5 @@ case "$target" in
     ssh -t "$host" "cd ~/homelab-agent && sudo ./install-agent.sh $*"
     ;;
   *)
-    echo "First argument must be 'pi', 'server' or 'nas'" >&2; exit 1 ;;
+    echo "First argument must be 'pi', 'server', 'nas' or 'pbx'" >&2; exit 1 ;;
 esac

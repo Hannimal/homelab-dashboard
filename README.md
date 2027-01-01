@@ -132,6 +132,20 @@ ssh -L 8080:127.0.0.1:8080 you@192.168.1.50
 
 The service can't write to `config.json`, so these changes are saved in `/var/lib/homelab-dashboard/servers.json`. You can still edit `hosts` in `config.json`: whatever you change there is applied on top of the saved list. To go back to `config.json` alone, delete `servers.json` and restart the service.
 
+## Monitoring a FreePBX
+
+The Glances agent needs Docker or a recent Python, and FreePBX on CentOS 7 has neither. `pbx-agent/` is a small stand-in that needs only the Python already there (no packages). It reports CPU, memory, disks, temperature and uptime, and lists Asterisk and other services where containers would be, so one that stops raises an alert. From your computer:
+
+```bash
+./deploy.sh pbx root@192.168.1.12 192.168.1.50   # the PBX, then the Pi's IP
+```
+
+It watches `asterisk`, plus whichever of `httpd`, `mysqld`, `fail2ban-server` and `crond` are running when you install; name processes after the Pi's IP to choose them yourself. Only the Pi can read port 61208. If the FreePBX firewall is on, also allow the Pi to reach that port (**Connectivity > Firewall > Services > Custom Services**). Then add the PBX under **Settings → Servers**.
+
+**A PBX on another network:** give the installer the Pi's public address instead, and forward a free port on the PBX's router to port 61208 of the PBX, allowing only that address. In the FreePBX firewall, enable the custom service for the **External** zone. Add the router's address and the forwarded port on the screen. The reading is not encrypted, and if that public address changes, run the installer again and update the router rule.
+
+To remove it: `systemctl disable --now homelab-agent; rm -rf /opt/homelab-agent /etc/systemd/system/homelab-agent.service`.
+
 ## Monitoring a QNAP over SNMP
 
 A QNAP needs nothing installed on it: the Pi reads it with SNMPv3. The screen shows CPU, memory, volumes, system temperature and uptime, and raises alerts for volume, RAID, disk health, disk temperature and a stopped fan. Tested on a TS-269L with QTS 4.3.4.
