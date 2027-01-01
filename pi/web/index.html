@@ -155,7 +155,7 @@
   body.asleep #sleep { display: block; }
 
   /* Wi-Fi, power and servers: PIN pad, lists, forms, touch keyboard */
-  #wifi, #power, #servers { flex-direction: column; gap: 8px; padding: 10px 0; }
+  #wifi, #power, #servers, #prefs { flex-direction: column; gap: 8px; padding: 10px 0; }
   .pmenu { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; max-width: 460px; }
   .wtitle { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; font-size: 22px; font-weight: 500; }
   .wtitle > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -192,6 +192,16 @@
   .server-row .wrow > :first-child { flex: none; max-width: 55%; }
   .server-row .move { width: 48px; padding: 0; font-size: 24px; }
   .server-row .move:disabled { opacity: .35; }
+  .tabs { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tabs .btn.on { background: #4A4E56; font-weight: 600; }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; margin-bottom: 8px; padding: 0 6px 0 16px;
+         border-radius: 10px; background: var(--card); font-size: 20px; }
+  .opt small { display: block; font-size: 16px; color: var(--muted); }
+  .opt .ctl { flex: none; display: flex; align-items: center; gap: 8px; }
+  .opt .btn { min-width: 52px; padding: 0 14px; }
+  .opt .val { min-width: 110px; text-align: center; }
+  .opt .val.short { min-width: 34px; }
+  .btn:disabled { opacity: .35; }
 </style>
 </head>
 <body>
@@ -212,6 +222,7 @@
     <section class="view" id="wifi"></section>
     <section class="view" id="power"></section>
     <section class="view" id="servers"></section>
+    <section class="view" id="prefs"></section>
   </main>
 
   <nav id="nav"></nav>
@@ -226,7 +237,7 @@
   const POLL_MS = 5000;
   const IDLE_RETURN_MS = 90000;   // go back to the home screen after 90 s without a touch
   const STALE_S = 30;
-  const FULL_VIEWS = ["wifi", "power", "servers"];
+  const FULL_VIEWS = ["wifi", "power", "servers", "prefs"];
   const W = HomelabWords;
 
   let state = null, view = "overview", selectedHost = null, openContainer = null, serverFrom = "overview";
@@ -272,6 +283,7 @@
     if (v !== "wifi") wifiReset();   // never keep a typed PIN or password around
     if (v !== "power") powerReset();
     if (v !== "servers") serversReset();
+    if (v !== "prefs") prefsReset();
     if (v !== view) { $(v).scrollTop = 0; openContainer = null; }
     view = v;
     if (v === "info" || v === "server") pollPi();
@@ -280,6 +292,7 @@
     if (v === "wifi") renderWifi();
     if (v === "power") renderPower();
     if (v === "servers") renderServers();
+    if (v === "prefs") renderPrefs();
     render(true);
   }
   function openServer(name, from) { selectedHost = name; serverFrom = from; show("server"); }
@@ -296,7 +309,7 @@
   }, true);
   setInterval(() => { if (view !== "overview" && Date.now() - lastTouch > IDLE_RETURN_MS) show("overview"); }, 5000);
 
-  // ---- screen sleep (schedule and idle timeout come from the "screen" block of config.json)
+  // ---- screen sleep (schedule and idle timeout come from config.json or the Settings page)
   let asleep = false, alertUntil = 0, seenAlerts = null, ignoreClicksUntil = 0, lastReport = { state: null, at: 0 }, seenWake = null;
   const screenCfg = () => (state && state.screen) || {};
 
@@ -546,9 +559,9 @@
     ].join("");
     const nets = (p.network || []).map(netRow).join("") || `<div class="muted">No network interfaces found.</div>`;
     const btn = (act, ic, label, setup) => setup === "ready" ? `<button class="btn" data-act="${act}">${icon(ic)}${label}</button>` : "";
-    const buttons = btn("servers", "server", "Servers", p.servers_setup) + btn("wifi", "wifi", "Wi-Fi", p.wifi_setup) + btn("power", "power", "Power", p.power_setup);
+    const buttons = btn("prefs", "settings", "Dashboard", p.settings_setup) + btn("servers", "server", "Servers", p.servers_setup) + btn("wifi", "wifi", "Wi-Fi", p.wifi_setup) + btn("power", "power", "Power", p.power_setup);
     put(el, (buttons ? `<div class="setbtns">${buttons}</div>`
-      : `<div class="card" style="flex:none">Server, Wi-Fi and power settings are off. Set "pin" in config.json to use them here.</div>`) +
+      : `<div class="card" style="flex:none">Dashboard, server, Wi-Fi and power settings are off. Set "pin" in config.json to use them here.</div>`) +
       `<div class="cols"><div class="card"><h3>This Raspberry Pi</h3>${hw}</div><div class="card"><h3>Network</h3>${nets}</div></div>` +
       `<div class="card" style="flex:none">${kv("Version", p.version)}${kv("Name", p.hostname)}${kv("Model", p.model)}${kv("System", p.os)}${kv("Up for", p.uptime)}${kv("Load", p.load1 != null ? `${p.load1} · ${p.cores} cores${p.mhz ? ` · ${p.mhz} MHz` : ""}` : null)}</div>`);
   }
@@ -956,6 +969,165 @@
     serversKey(k);
   });
 
+  // ---- dashboard settings: screen sleep, alert levels and the fan (PIN, then three tabs and Save)
+  const SLEEP_AFTER = [0, 1, 2, 5, 10, 15, 30, 60, 120, 240];
+  const AWAKE_FOR = [15, 30, 60, 120, 300, 600, 1800, 3600];
+  const METHODS = ["auto", "wlr-randr", "backlight", "x11", "vcgencmd", "none"];
+  const LEVELS = [   // key, label, unit, lowest, highest, step
+    ["thresholds.cpu_warn", "CPU warning", "%", 1, 100, 5],
+    ["thresholds.mem_warn", "Memory warning", "%", 1, 100, 5],
+    ["thresholds.disk_warn", "Disk warning", "%", 1, 100, 5],
+    ["thresholds.temp_warn", "Temperature warning", "°C", 30, 110, 5],
+    ["thresholds.disk_temp_warn", "NAS drive temperature warning", "°C", 25, 90, 5],
+    ["alert_confirm_samples", "Checks before a problem shows", "", 1, 10, 1],
+    ["poll_seconds", "Check the servers every", " s", 2, 60, 1],
+  ];
+  const FAN_RANGE = [35, 75, 5];
+  let prefs = null;
+  function prefsReset() {
+    prefs = { step: "pin", pin: "", msg: "", good: false, busy: false, tab: "screen", saved: {}, draft: {}, fan: null, fanTemp: null };
+  }
+  prefsReset();
+
+  async function prefsApi(action, extra) {
+    const s = prefs;   // leaving the page replaces prefs, so a late answer can't disturb a new visit
+    s.busy = true; s.good = false; s.msg = action === "save" ? "Saving…" : ""; renderPrefs();
+    let ok = false;
+    try {
+      const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+                                               body: JSON.stringify({ pin: s.pin, action, ...extra }) });
+      let data = {};
+      try { data = await r.json(); } catch (e) { /* non-JSON error page */ }
+      if (r.status === 403 || r.status === 429) { s.step = "pin"; s.pin = ""; }
+      if (!r.ok) throw new Error(data.error || `Error ${r.status}`);
+      s.saved = data.values; s.draft = { ...data.values }; s.fan = data.fan; s.fanTemp = data.fan.temp ?? null; s.msg = ""; ok = true;
+    } catch (e) { s.msg = e instanceof TypeError ? "Can't reach the dashboard service." : e.message; }
+    s.busy = false;
+    return ok && s === prefs;
+  }
+  async function prefsOpen() {
+    if (await prefsApi("get")) prefs.step = "form";
+    renderPrefs();
+  }
+  const prefsChanges = () => Object.fromEntries(Object.entries(prefs.draft).filter(([k, v]) => v !== prefs.saved[k]));
+  const fanChanged = () => prefs.fan.status === "ready" && prefs.fanTemp !== prefs.fan.temp;
+  async function prefsSave() {
+    const extra = { values: prefsChanges(), ...(fanChanged() ? { fan_temp: prefs.fanTemp } : {}) };
+    if (await prefsApi("save", extra)) {
+      prefs.good = true; prefs.msg = "Saved.";
+      setTimeout(poll, 1500);   // the new sleep times and alert levels apply right away
+    }
+    renderPrefs();
+  }
+
+  // One step along a list of sensible values; a hand-written value in between is kept until changed
+  function nextIn(list, value, dir) {
+    const higher = list.find((x) => x > value), lower = [...list].reverse().find((x) => x < value);
+    return (dir > 0 ? higher : lower) ?? value;
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const duration = (s) => s % 60 ? `${s} s` : `${s / 60} min`;
+
+  function prefsChange(key, dir, part) {
+    const d = prefs.draft, level = LEVELS.find((l) => l[0] === key);
+    if (key === "schedule") {
+      const on = !d["screen.off_at"];
+      d["screen.off_at"] = on ? prefs.saved["screen.off_at"] || "23:00" : "";
+      d["screen.on_at"] = on ? prefs.saved["screen.on_at"] || "07:00" : "";
+    } else if (key === "screen.off_at" || key === "screen.on_at") {
+      let [h, m] = d[key].split(":").map(Number);
+      if (part === "h") h = (h + dir + 24) % 24;
+      else m = (dir > 0 ? Math.floor(m / 5) * 5 + 5 : Math.ceil(m / 5) * 5 + 55) % 60;
+      d[key] = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+    } else if (key === "screen.wake_on_alert") d[key] = !d[key];
+    else if (key === "screen.method") d[key] = METHODS[(METHODS.indexOf(d[key]) + 1) % METHODS.length];
+    else if (key === "screen.idle_minutes") d[key] = nextIn(SLEEP_AFTER, d[key], dir);
+    else if (key === "screen.wake_seconds") d[key] = nextIn(AWAKE_FOR, d[key], dir);
+    else if (key === "fan") prefs.fanTemp = clamp(prefs.fanTemp + dir * FAN_RANGE[2], FAN_RANGE[0], FAN_RANGE[1]);
+    else if (level) d[key] = clamp(d[key] + dir * level[5], level[3], level[4]);
+    prefs.msg = "";
+    renderPrefs();
+  }
+
+  function prefsRows() {
+    const s = prefs, d = s.draft;
+    const row = (label, ctl, sub) => `<div class="opt"><span>${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ""}</span><span class="ctl">${ctl}</span></div>`;
+    const b = (key, dir, text, part) => `<button class="btn" data-o="${key}" data-dir="${dir}"${part ? ` data-part="${part}"` : ""}>${text}</button>`;
+    const stepper = (key, value, part) => b(key, -1, "−", part) + `<span class="val${part ? " short" : ""}">${esc(value)}</span>` + b(key, 1, "+", part);
+    const toggle = (key, on) => `<button class="btn val" data-o="${key}" aria-pressed="${on}">${on ? "On" : "Off"}</button>`;
+    const time = (label, key) => { const [h, m] = d[key].split(":"); return row(label, stepper(key, h, "h") + "<span>:</span>" + stepper(key, m, "m")); };
+    if (s.tab === "screen") {
+      const schedule = !!d["screen.off_at"];
+      return row("Sleep timetable", toggle("schedule", schedule), "Turns the screen off every day") +
+        (schedule ? time("Screen off at", "screen.off_at") + time("Screen on at", "screen.on_at") : "") +
+        row("Sleep when not touched", stepper("screen.idle_minutes", d["screen.idle_minutes"] ? duration(d["screen.idle_minutes"] * 60) : "Never"),
+            schedule ? "Outside the timetable" : "") +
+        row("A touch wakes it for", stepper("screen.wake_seconds", duration(d["screen.wake_seconds"])), "During the timetable") +
+        row("Wake on a new problem", toggle("screen.wake_on_alert", d["screen.wake_on_alert"])) +
+        row("How the display turns off", `<button class="btn val" data-o="screen.method" data-dir="1">${esc(d["screen.method"])}</button>`, "Tap to change");
+    }
+    if (s.tab === "alerts") return LEVELS.map(([k, label, unit]) => row(label, stepper(k, `${d[k]}${unit}`))).join("");
+    const f = s.fan;
+    const info = (text, sub, cls) => `<div class="opt"><span class="${cls || ""}">${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}</span></div>`;
+    if (f.status === "no_fan") return info("No GPIO fan is set up on this Pi.", 'See "Fan control" in docs/rebuild.md.');
+    if (f.status !== "ready") return row("Fan switches on at", `<span class="val">${f.temp}°C</span>`, "To change it here, run install.sh pi --fan");
+    const now = piState && piState.temp != null ? `The Pi is at ${piState.temp}°C now` : "";
+    return row("Fan switches on at", stepper("fan", `${s.fanTemp}°C`), now) +
+      (f.pending_restart ? info(`Restart the Pi to use ${f.temp}°C.`, "Settings, Power, Reboot", "c-warn")
+        : info("A change applies after the Pi restarts.", "", "muted"));
+  }
+
+  function renderPrefs() {
+    if (view !== "prefs") return;
+    const s = prefs, el = $("prefs"), back = `<button class="btn" data-o="back">Back</button>`;
+    if (s.step === "pin") { el.innerHTML = pinHtml("Dashboard settings", back, s, "Checking the PIN…"); return; }
+    const dirty = Object.keys(prefsChanges()).length > 0 || fanChanged();
+    const scroll = (el.querySelector(".wlist") || {}).scrollTop || 0;
+    el.innerHTML = `<div class="wtitle"><span>Dashboard settings</span><span><button class="btn" data-o="save"${dirty && !s.busy ? "" : " disabled"}>Save</button>${back}</span></div>` +
+      `<div class="tabs">${[["screen", "Screen"], ["alerts", "Alerts"], ["fan", "Fan"]].map(([t, label]) =>
+        `<button class="btn${s.tab === t ? " on" : ""}" data-o="tab" data-t="${t}">${label}</button>`).join("")}</div>` +
+      (s.msg ? `<div class="note${s.busy ? "" : s.good ? " good" : " bad"}">${esc(s.msg)}</div>` : "") +
+      `<div class="wlist">${prefsRows()}</div>`;
+    el.querySelector(".wlist").scrollTop = scroll;
+  }
+
+  function prefsKey(k) {
+    const s = prefs;
+    if (s.busy || s.step !== "pin") return;
+    if (k === "{bs}") s.pin = s.pin.slice(0, -1);
+    else if (k === "{ok}") { if (s.pin.length >= 4) return prefsOpen(); }
+    else if (/^\d$/.test(k) && s.pin.length < 8) s.pin += k;
+    renderPrefs();
+  }
+
+  $("prefs").addEventListener("click", (e) => {
+    const key = e.target.closest("[data-k]");
+    if (key) return prefsKey(key.dataset.k);
+    const b = e.target.closest("[data-o]");
+    if (!b || prefs.busy) return;
+    const act = b.dataset.o;
+    if (act === "back") return show("info");
+    if (act === "save") return prefsSave();
+    if (act === "tab") {
+      prefs.tab = b.dataset.t; prefs.msg = "";
+      renderPrefs();
+      $("prefs").querySelector(".wlist").scrollTop = 0;
+      return;
+    }
+    prefsChange(act, Number(b.dataset.dir || 0), b.dataset.part);
+  });
+
+  // The PIN can be typed on a real keyboard, e.g. on a computer through an SSH tunnel
+  document.addEventListener("keydown", (e) => {
+    if (view !== "prefs" || e.ctrlKey || e.metaKey || e.altKey) return;
+    lastTouch = Date.now();
+    if (prefs.step !== "pin") return;
+    const k = { Enter: "{ok}", Backspace: "{bs}" }[e.key] || (/^\d$/.test(e.key) ? e.key : null);
+    if (!k) return;
+    e.preventDefault();
+    prefsKey(k);
+  });
+
   async function poll() {
     try {
       const r = await fetch("/api/state", { cache: "no-store" });
@@ -973,7 +1145,7 @@
   // Optional deep link (e.g. http://pi:8080/#alerts, or #server=nas), handy for screenshots
   const [startView, startHost] = decodeURIComponent(location.hash.slice(1)).split("=");
   // The kiosk hides the mouse pointer; /#servers is meant to be opened on a computer too
-  if (startView === "servers") document.body.classList.add("pointer");
+  if (startView === "servers" || startView === "prefs") document.body.classList.add("pointer");
   pollPi();   // so Settings has something to show the first time it is opened
   poll().then(() => {
     if (startHost) selectedHost = startHost;

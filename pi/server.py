@@ -31,6 +31,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+import fan
 import qnap
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -61,7 +62,7 @@ log = logging.getLogger("homelab")
 
 # --------------------------------------------------------------------------- helpers
 
-def load_config(path, servers_path=None):
+def load_config(path, servers_path=None, settings_path=None):
     cfg = json.loads(json.dumps(DEFAULTS))  # deep copy
     with open(path, encoding="utf-8") as f:
         user = json.load(f)
@@ -75,7 +76,82 @@ def load_config(path, servers_path=None):
     cfg["config_hosts"] = cfg["hosts"]   # as written in config.json, before the edits made on the screen
     cfg["hosts"] = merge_hosts(cfg["hosts"], load_servers(servers_path))
     check_screen(cfg["screen"])
+    # What config.json says, kept apart from the values saved on the Settings page
+    cfg["config_values"] = {key: get_setting(cfg, key) for key in SETTINGS}
+    apply_settings(cfg, load_settings(settings_path))
     return cfg
+
+
+def whole(low, high):
+    return lambda v: type(v) is int and low <= v <= high
+
+
+def clock_time(v):
+    return v == "" or (isinstance(v, str) and bool(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v)))
+
+
+# Everything the Settings page can change, with the values it accepts
+SETTINGS = {
+    "screen.off_at": clock_time,
+    "screen.on_at": clock_time,
+    "screen.idle_minutes": whole(0, 240),
+    "screen.wake_seconds": whole(5, 3600),
+    "screen.wake_on_alert": lambda v: type(v) is bool,
+    "screen.method": lambda v: v in SCREEN_METHODS,
+    "thresholds.cpu_warn": whole(1, 100),
+    "thresholds.mem_warn": whole(1, 100),
+    "thresholds.disk_warn": whole(1, 100),
+    "thresholds.temp_warn": whole(30, 110),
+    "thresholds.disk_temp_warn": whole(25, 90),
+    "alert_confirm_samples": whole(1, 10),
+    "poll_seconds": whole(2, 60),
+}
+
+
+def get_setting(cfg, key):
+    section, _, name = key.rpartition(".")
+    return (cfg[section] if section else cfg).get(name)
+
+
+def put_setting(cfg, key, value):
+    section, _, name = key.rpartition(".")
+    (cfg[section] if section else cfg)[name] = value
+
+
+def check_overrides(saved):
+    """settings.json is {key: [value saved on the screen, what config.json said then]}."""
+    if not isinstance(saved, dict) or not all(
+            key in SETTINGS and isinstance(pair, list) and len(pair) == 2 and SETTINGS[key](pair[0])
+            for key, pair in saved.items()):
+        raise ValueError("invalid saved settings")
+
+
+def load_settings(path):
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+        check_overrides(saved)
+        return saved
+    except (OSError, ValueError) as e:
+        log.error("Ignoring %s, using the settings in config.json: %s", path, e)
+        return {}
+
+
+def apply_settings(cfg, saved):
+    """Put the values saved on the screen over config.json's.
+
+    A key edited in config.json after it was saved on the screen wins again, as with the server list.
+    """
+    cfg["overrides"] = {k: pair for k, pair in saved.items() if cfg["config_values"][k] == pair[1]}
+    screen = dict(cfg["screen"])
+    for key, (value, _) in cfg["overrides"].items():
+        put_setting(cfg, key, value)
+    try:
+        check_screen(cfg["screen"])
+    except SystemExit:   # e.g. config.json dropped one of off_at / on_at: keep to config.json
+        cfg["screen"] = screen
 
 
 def load_servers(path):
@@ -94,10 +170,14 @@ def load_servers(path):
 
 
 def save_servers(path, base, hosts):
-    """Replace the file in one step, so a power cut can't leave half a server list behind."""
+    save_json(path, {"base": base, "hosts": hosts})
+
+
+def save_json(path, data):
+    """Replace the file in one step, so a power cut can't leave half a file behind."""
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"base": base, "hosts": hosts}, f, indent=2)
+        json.dump(data, f, indent=2)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
@@ -1039,6 +1119,69 @@ class ServerSetup:
             raise ActionError(502, f"The agent answers, but not the NAS: {data['nas']['error']}"[:200])
 
 
+class SettingsSetup:
+    """The Settings page: screen sleep, alert levels and the fan, behind the same PIN as Wi-Fi setup."""
+    FAN_WAIT_S = 3
+
+    def __init__(self, collector, gate, demo=False, fan_path=None):
+        self.collector = collector
+        self.gate = gate
+        self.demo = demo
+        self.fan_path = fan_path
+        self.demo_fan = {"status": "ready", "temp": 45, "pending_restart": False}
+
+    def status(self):
+        return "ready" if self.gate.configured_pin() else "no_pin"
+
+    def fan_status(self):
+        return dict(self.demo_fan) if self.demo else fan.status()
+
+    def run(self, body):
+        """Carry out one action and return what the page should show."""
+        if self.status() != "ready":
+            raise ActionError(503, "Dashboard settings are not enabled.")
+        self.gate.check(body.get("pin"))
+        action = body.get("action")
+        if action == "save":
+            self.save(body.get("values", {}), body.get("fan_temp"))
+        elif action != "get":
+            raise ActionError(400, "Unknown action.")
+        cfg = self.collector.cfg
+        return {"values": {key: get_setting(cfg, key) for key in SETTINGS}, "fan": self.fan_status()}
+
+    def save(self, values, fan_temp):
+        # Check everything before changing anything
+        if not isinstance(values, dict):
+            raise ActionError(400, "Bad request.")
+        for key, value in values.items():
+            if key not in SETTINGS or not SETTINGS[key](value):
+                raise ActionError(400, f"That value is not valid: {key}")
+        if fan_temp is not None and not fan.valid(fan_temp):
+            raise ActionError(400, f"The fan temperature must be {fan.MIN_C} to {fan.MAX_C} °C.")
+        if fan_temp is not None and self.fan_status()["status"] != "ready":
+            raise ActionError(503, "Fan control is not enabled.")
+        if values:
+            self.collector.edit_settings(values)
+        if fan_temp is not None:
+            self.set_fan(fan_temp)
+
+    def set_fan(self, temp):
+        if self.demo:
+            self.demo_fan = {"status": "ready", "temp": temp, "pending_restart": temp != 45}
+            return
+        try:
+            save_json(self.fan_path, {"temp": temp})
+        except (OSError, TypeError):
+            raise ActionError(500, "Can't save the fan setting. Re-run install.sh pi on the Pi.") from None
+        # The root helper picks the request up; only report success once config.txt really has it
+        deadline = time.time() + self.FAN_WAIT_S
+        while fan.read_temp(fan.read_config()) != temp:
+            if time.time() > deadline:
+                raise ActionError(502, "The fan setting was not applied. See: journalctl -u homelab-dashboard-fan")
+            time.sleep(0.2)
+        log.warning("Fan switch-on temperature set to %d C from the screen", temp)
+
+
 class ScreenState:
     """Whether the dashboard page says the screen is asleep.
 
@@ -1081,9 +1224,12 @@ class ScreenState:
 
 
 class Collector:
-    def __init__(self, cfg, demo=False, config_path=None, servers_path=None):
+    def __init__(self, cfg, demo=False, config_path=None, servers_path=None, settings_path=None, fan_path=None):
+        cfg.setdefault("config_values", {key: get_setting(cfg, key) for key in SETTINGS})
+        cfg.setdefault("overrides", {})
         self.cfg = cfg
         self.servers_path = servers_path
+        self.settings_path = settings_path
         self.cfg_lock = threading.Lock()   # held while the config is replaced
         self.kick = threading.Event()      # set to poll right away instead of waiting for the next turn
         self.demo = demo
@@ -1097,6 +1243,7 @@ class Collector:
         self.wifi = WifiSetup(lambda: self.cfg, demo=demo, gate=gate)
         self.power = PowerControl(gate, demo=demo)
         self.servers = ServerSetup(self, gate)
+        self.settings = SettingsSetup(self, gate, demo=demo, fan_path=fan_path)
         self.screen = ScreenState()
         self.lock = threading.Lock()
         self.state = {"hosts": [], "alerts": [], "updated": None}
@@ -1117,6 +1264,34 @@ class Collector:
         log.info("Server settings changed on the screen (%d configured)", len(hosts))
         self.kick.set()
 
+    def edit_settings(self, values):
+        """Save and apply values from the Settings page."""
+        with self.cfg_lock:
+            cfg = self.cfg
+            base = cfg["config_values"]
+            overrides = dict(cfg["overrides"])
+            for key, value in values.items():
+                if value == base[key]:
+                    overrides.pop(key, None)   # same as config.json: nothing to remember
+                else:
+                    overrides[key] = [value, base[key]]
+            new = {**cfg, "screen": dict(cfg["screen"]), "thresholds": dict(cfg["thresholds"]), "overrides": overrides}
+            for key in SETTINGS:
+                put_setting(new, key, overrides[key][0] if key in overrides else base[key])
+            try:
+                check_screen(new["screen"])
+            except SystemExit:
+                raise ActionError(400, "Set both the screen-off and screen-on times, or neither.") from None
+            if self.settings_path:
+                try:
+                    save_json(self.settings_path, overrides)
+                except OSError as e:
+                    log.error("Can't write %s: %s", self.settings_path, e)
+                    raise ActionError(500, "Can't save the settings. Re-run install.sh pi on the Pi.")
+            self.cfg = new
+        log.info("Dashboard settings changed on the screen")
+        self.kick.set()
+
     def reload_config_if_changed(self):
         with self.cfg_lock:
             self._reload_config()
@@ -1134,7 +1309,7 @@ class Collector:
             return
         self.config_mtime = mtime
         try:
-            new = load_config(self.config_path, self.servers_path)
+            new = load_config(self.config_path, self.servers_path, self.settings_path)
         except (ValueError, SystemExit) as e:
             # Keep running on the last good config and say why on the screen
             self.config_error = f"config.json not applied: {e}"
@@ -1277,7 +1452,8 @@ def make_handler(collector):
             if route == "/api/pi":
                 return self.send_json({**collector.pi.snapshot(), "wifi_setup": collector.wifi.status(),
                                        "power_setup": collector.power.status(),
-                                       "servers_setup": collector.servers.status()})
+                                       "servers_setup": collector.servers.status(),
+                                       "settings_setup": collector.settings.status()})
             if route == "/api/screen":
                 return self.send_json({"state": collector.screen.current(), "method": collector.cfg["screen"]["method"],
                                        "age": collector.screen.age()})
@@ -1311,7 +1487,7 @@ def make_handler(collector):
         def do_POST(self):
             route = self.path.split("?")[0]
             if route not in ("/api/wifi/scan", "/api/wifi/connect", "/api/screen", "/api/screen/wake", "/api/power",
-                             "/api/servers"):
+                             "/api/servers", "/api/settings"):
                 return self.send_json({"error": "Not found."}, 404)
             if not self.local_request():
                 return self.send_json({"error": "This only works on the Pi's own screen."}, 403)
@@ -1337,6 +1513,11 @@ def make_handler(collector):
                     servers = collector.servers.run(body)
                     return self.send_json({"servers": servers,
                                            "disk_warn": collector.cfg["thresholds"]["disk_warn"]})
+                except ActionError as e:
+                    return self.send_json({"error": e.message}, e.status)
+            if route == "/api/settings":
+                try:
+                    return self.send_json(collector.settings.run(body))
                 except ActionError as e:
                     return self.send_json({"error": e.message}, e.status)
             wifi = collector.wifi
@@ -1376,8 +1557,10 @@ def main():
     servers_path = args.servers or os.path.join(state_dir, "servers.json")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    cfg = load_config(args.config, servers_path)
-    collector = Collector(cfg, demo=args.demo, config_path=args.config, servers_path=servers_path)
+    settings_path = os.path.join(state_dir, "settings.json")
+    cfg = load_config(args.config, servers_path, settings_path)
+    collector = Collector(cfg, demo=args.demo, config_path=args.config, servers_path=servers_path,
+                          settings_path=settings_path, fan_path=os.path.join(state_dir, "fan.json"))
     collector.poll_once()
     threading.Thread(target=collector.run, daemon=True).start()
 
