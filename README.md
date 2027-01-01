@@ -66,7 +66,7 @@ sudo nano /opt/homelab-dashboard/config.json     # put in your 3 server names an
 sudo reboot
 ```
 
-The first run installs only `python3`, `curl`, `chromium` and `cage` (and `git` if missing), turns on console auto-login, and starts the service. The config you edit picks up changes within a few seconds, so there is no need to re-run anything. Before you reboot, check `curl -s localhost:8080/api/state` or run `/opt/homelab-dashboard/diagnose.sh`.
+The first run installs only `python3`, `curl`, `chromium` and `cage` (and `git` if missing), turns on console auto-login, and starts the service. The config you edit picks up changes within a few seconds, so there is no need to re-run anything. Before you reboot, check `curl -fsS localhost:8080/healthz` or run `/opt/homelab-dashboard/diagnose.sh`.
 
 To try the screen before the servers are ready, run `./install.sh pi --demo`. It shows sample data. Run `./install.sh pi` later to switch to real data.
 
@@ -91,9 +91,11 @@ To pin a version, set `REPO_REF` to a branch or tag (default `main`), for exampl
 
 If you'd rather push your local checkout straight to a machine over SSH, use `deploy.sh` (see [Working on the code](#working-on-the-code)).
 
-### Replacing a dead SD card
+### Backups and SD card recovery
 
-Follow [docs/rebuild.md](docs/rebuild.md).
+[Set up encrypted backups](docs/backups.md) before the card fails. The optional systemd timer sends both the live config and the saved server list to your NAS over SFTP every night. Keep the age recovery key off the Pi and test a downloaded snapshot before enabling the timer.
+
+For a replacement card, follow [the rebuild guide](docs/rebuild.md). Use `restore.sh --check` to validate first. Replacing existing settings requires `--replace` and creates a private safety copy.
 
 ## Using the screen
 
@@ -114,6 +116,8 @@ It turns red when its agent stops answering. If the data stops updating, or the 
 ## Adding servers from the screen
 
 Install the agent on the new server first (`./install.sh server <Pi's IP>`), then on the screen: **Settings → Servers → PIN → Add server**. Type a name and an IP address or host name, tap **Test** to check that the agent answers, then **Save**. It appears within a few seconds. Tap a server in the list to change, pause or remove it.
+
+**Change the order** under **Settings → Servers → PIN**. Tap the up or down arrow beside a server. Each move saves immediately and the Overview follows on its next refresh. Paused servers can move too. The saved order survives restarts and restores. New servers appear at the end.
 
 **Pause** stops checking a server until you tap **Resume**, for example during maintenance or when a remote site is down on purpose. It stays on the overview, marked "Paused", raises no alerts and is left out of the online count. The pause survives a restart.
 
@@ -212,7 +216,7 @@ With `"method": "auto"` it tries them in that order and remembers the one that w
 
 Edit it on the Pi with `sudo nano /opt/homelab-dashboard/config.json`. Changes apply within a few seconds, with no restart needed. The only exceptions are `listen` and `port`, which need `sudo systemctl restart homelab-dashboard`.
 
-A `pi/config.json` in the cloned repo (git-ignored) is only read when you run the installer, which copies it into `/opt`. Editing that copy does nothing until you re-run the installer; edit the one in `/opt` instead.
+The installer keeps the live config on updates, even if a stale `pi/config.json` is present. A local checkout copy can seed a first install only. `deploy.sh` excludes both local settings files. Edit the live file in `/opt` with sudo. It is owned by `root:homelab-config` with mode 0640. The kiosk reads just the port from `/run/homelab-dashboard/port`. After changing the port, reboot to reopen the kiosk.
 
 If you save invalid JSON, such as a missing quote or a trailing comma, the dashboard keeps running on the last good settings and shows the error in a red bar at the top of the screen.
 
@@ -297,6 +301,7 @@ shellcheck -S warning deploy.sh install.sh pi/*.sh servers/*.sh
 | `pi/server.py` | Aggregator. Polls the agents, works out alerts, serves `/api/state` and the page. Standard library only. |
 | `pi/web/index.html` | The dashboard, designed at 800×480 |
 | `pi/kiosk.sh`, `pi/start-kiosk.sh` | Start Chromium in cage, with logging and retries |
+| `pi/backup.sh`, `pi/restore.sh`, `pi/recovery.py` | Encrypted off-device backups and validated restores. See [setup](docs/backups.md) and [rebuild](docs/rebuild.md). |
 | `pi/install-pi.sh`, `pi/diagnose.sh` | Pi installer and health check |
 | `install.sh` | Install or update a machine from GitHub (clones the repo, runs the installer) |
 | `deploy.sh` | Push your local checkout to a machine over SSH and install |
@@ -307,6 +312,15 @@ shellcheck -S warning deploy.sh install.sh pi/*.sh servers/*.sh
 | `.github/workflows/ci.yml` | Runs the tests, ShellCheck and a compose-file check |
 
 ## Uninstall
+
+Before removing the Pi installation, verify an off-device backup, then run the following. Revoke the Pi's upload key on the NAS. Review and remove any private files left in `/etc/homelab-dashboard/backup` and `/var/backups/homelab-dashboard` when you no longer need them.
+
+```bash
+sudo systemctl disable --now homelab-dashboard-backup.timer
+sudo systemctl stop homelab-dashboard-backup.service
+sudo rm -f /etc/systemd/system/homelab-dashboard-backup.{service,timer}
+sudo systemctl daemon-reload
+```
 
 - **Server:** `cd /opt/homelab-agent && sudo docker compose down && sudo rm -rf /opt/homelab-agent`
 - **Pi:** `sudo systemctl disable --now homelab-dashboard && sudo rm -rf /opt/homelab-dashboard /var/lib/homelab-dashboard /var/lib/private/homelab-dashboard /etc/systemd/system/homelab-dashboard.service`, then remove the "homelab-dashboard kiosk" block from `~/.profile` (Lite) or the `kiosk.sh` line from `~/.config/labwc/autostart` (desktop).

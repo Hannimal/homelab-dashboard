@@ -54,24 +54,42 @@ sudo mkdir -p "$DEST/web"
 sudo cp "$SRC/server.py" "$SRC/kiosk.sh" "$SRC/start-kiosk.sh" "$SRC/screen-power.sh" "$SRC/diagnose.sh" "$DEST/"
 sudo cp "$SRC"/web/* "$DEST/web/"
 sudo chmod +x "$DEST/server.py" "$DEST/kiosk.sh" "$DEST/start-kiosk.sh" "$DEST/screen-power.sh" "$DEST/diagnose.sh"
-if [ -f "$SRC/config.json" ]; then
-  sudo cp "$SRC/config.json" "$DEST/config.json"
-  echo "   Using your config.json"
-elif [ ! -f "$DEST/config.json" ]; then
-  sudo cp "$SRC/config.example.json" "$DEST/config.json"
-  echo "   No config.json found - copied the example. Edit $DEST/config.json with your server IPs."
-fi
-python3 -c "import json;json.load(open('$DEST/config.json'))" || { echo "config.json is not valid JSON" >&2; exit 1; }
+sudo install -m 0755 "$SRC/backup.sh" "$SRC/restore.sh" "$DEST/"
+sudo install -m 0644 "$SRC/recovery.py" "$DEST/"
+sudo install -m 0644 "$SRC/homelab-dashboard-backup.service" "$SRC/homelab-dashboard-backup.timer" /etc/systemd/system/
+# The timer is opt-in. Never replace backup credentials or change its enabled state.
+getent group homelab-config >/dev/null || sudo groupadd --system homelab-config
 
 RUN_AS="DynamicUser=yes"
 # On-screen controls (Wi-Fi changes, power menu) need the service to be allowed to do one specific thing
 # through polkit. A DynamicUser has no stable name to write a rule for, so the service then gets a fixed,
 # login-less account. Once a rule from an earlier run exists the account is kept, so updating without
 # the flags does not quietly switch a feature off.
-EXISTING_RULES="$(ls /etc/polkit-1/rules.d/50-homelab-dashboard-*.rules 2>/dev/null || true)"
-if [ -n "$WIFI" ] || [ -n "$POWER" ] || [ -n "$EXISTING_RULES" ]; then
+CONTROLS=""
+if [ -n "$WIFI" ] || [ -n "$POWER" ] ||
+   sudo test -f /etc/polkit-1/rules.d/50-homelab-dashboard-wifi.rules ||
+   sudo test -f /etc/polkit-1/rules.d/50-homelab-dashboard-power.rules; then
+  CONTROLS=--controls
+fi
+if ! sudo flock -n "$DEST" python3 -I "$SRC/install_config.py" ${CONTROLS:+"$CONTROLS"}; then
+  echo "Settings installation failed. If a backup or restore is running, retry when it finishes." >&2
+  exit 1
+fi
+if [ -n "$CONTROLS" ]; then
   echo "==> Setting up on-screen controls"
-  id -u homelab-dashboard >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin homelab-dashboard
+  # A running DynamicUser also appears in "id". Release it before creating
+  # the persistent local account used by the polkit rules.
+  if ! getent -s files passwd homelab-dashboard >/dev/null; then
+    was_running=""
+    if systemctl is-active --quiet homelab-dashboard; then
+      sudo systemctl stop homelab-dashboard
+      was_running=1
+    fi
+    if ! sudo useradd --system --no-create-home --shell /usr/sbin/nologin homelab-dashboard; then
+      if [ -n "$was_running" ]; then sudo systemctl start homelab-dashboard; fi
+      exit 1
+    fi
+  fi
   sudo gpasswd -d homelab-dashboard netdev >/dev/null 2>&1 || true   # earlier versions added it; polkit ignores it for services
   sudo mkdir -p /etc/polkit-1/rules.d
   RUN_AS="User=homelab-dashboard"
@@ -116,28 +134,6 @@ polkit.addRule(function(action, subject) {
 });
 RULES_EOF
   fi
-  # One PIN protects every on-screen control ("wifi_pin" is the older name for "pin")
-  HAVE_PIN="$(python3 -c "import json;c=json.load(open('$DEST/config.json'));print(len(str(c.get('pin') or c.get('wifi_pin') or '')))")"
-  if [ "$HAVE_PIN" -lt 4 ]; then
-    while :; do
-      read -r -s -p "   Choose a PIN (4-8 digits) to protect Wi-Fi and power controls on the screen: " SCREEN_PIN; echo
-      case "$SCREEN_PIN" in
-        ''|*[!0-9]*) echo "   Digits only." ;;
-        *) if [ "${#SCREEN_PIN}" -ge 4 ] && [ "${#SCREEN_PIN}" -le 8 ]; then break; fi; echo "   4 to 8 digits." ;;
-      esac
-    done
-    sudo SCREEN_PIN="$SCREEN_PIN" python3 - "$DEST/config.json" << 'PYEOF'
-import json, os, sys
-path = sys.argv[1]
-cfg = json.load(open(path))
-cfg["pin"] = os.environ["SCREEN_PIN"]
-json.dump(cfg, open(path, "w"), indent=2)
-PYEOF
-    unset SCREEN_PIN
-    echo "   PIN saved in $DEST/config.json (readable by anyone with a shell on this Pi)."
-  else
-    echo "   Keeping the PIN already in $DEST/config.json."
-  fi
 fi
 
 echo "==> Creating the homelab-dashboard service"
@@ -152,7 +148,12 @@ ExecStart=/usr/bin/python3 $DEST/server.py --config $DEST/config.json$DEMO_FLAG
 Restart=always
 RestartSec=5
 $RUN_AS
+SupplementaryGroups=homelab-config
+UMask=0077
 StateDirectory=homelab-dashboard
+StateDirectoryMode=0700
+RuntimeDirectory=homelab-dashboard
+RuntimeDirectoryMode=0755
 ProtectSystem=strict
 ProtectHome=yes
 NoNewPrivileges=yes
@@ -237,18 +238,14 @@ EOF
 fi
 
 echo "==> Checking the service"
-PORT="$(python3 -c "import json;print(json.load(open('$DEST/config.json')).get('port',8080))")"
 for _ in $(seq 1 15); do
-  if curl -fs "http://127.0.0.1:$PORT/api/state" >/dev/null; then
-    curl -fs "http://127.0.0.1:$PORT/api/state" | python3 -c "
-import json, sys
-for h in json.load(sys.stdin)['hosts']:
-    print('   %-12s %-16s %s' % (h['name'], h['address'], 'paused' if h.get('paused') else 'online' if h['online'] else 'NOT RESPONDING'))"
-    echo
+  PORT="$(cat /run/homelab-dashboard/port 2>/dev/null || true)"
+  if [[ "$PORT" =~ ^[0-9]{1,5}$ ]] && curl -fs "http://127.0.0.1:$PORT/healthz" >/dev/null; then
     echo "Done. Reboot to start the kiosk:  sudo reboot"
     echo "Settings live in $DEST/config.json (edit with: sudo nano $DEST/config.json)."
     echo "You can also add servers on the screen: Settings > Servers (needs a \"pin\" in that file)."
-    echo "Changes apply within a few seconds; the copy in this folder is only used when you re-run the installer."
+    echo "Changes apply within a few seconds. Updates keep the live config."
+    echo "See docs/backups.md to set up encrypted off-device backups."
     exit 0
   fi
   sleep 1

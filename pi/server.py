@@ -23,6 +23,7 @@ import random
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -866,7 +867,7 @@ class PowerControl:
 
 
 class ServerSetup:
-    """Add, change, pause and remove monitored servers from the screen, behind the same PIN as Wi-Fi setup."""
+    """Manage monitored servers from the screen, behind the same PIN as Wi-Fi setup."""
     MAX_HOSTS = 24
     DEFAULT_PORT = 61208
 
@@ -905,6 +906,8 @@ class ServerSetup:
         if action == "test":
             _, address, port = self.validate({**body, "name": "test"})
             self.test(address, port)
+        elif action == "reorder":
+            self.collector.edit_hosts(lambda hosts: self.reorder(hosts, body))
         elif action in ("add", "update", "pause", "remove"):
             self.collector.edit_hosts(lambda hosts: self.edit(hosts, action, body))
         elif action != "list":
@@ -912,6 +915,20 @@ class ServerSetup:
         return [{"name": h["name"], "address": h["address"], "port": h.get("port", self.DEFAULT_PORT),
                  "paused": is_paused(h)}
                 for h in self.collector.cfg["hosts"]]
+
+    @staticmethod
+    def reorder(hosts, body):
+        """Put two adjacent servers in the requested order, even if a request is retried."""
+        before, after = body.get("before"), body.get("after")
+        if not all(isinstance(name, str) and name for name in (before, after)) or before == after:
+            raise ActionError(400, "Choose two different servers to reorder.")
+        for i, (left, right) in enumerate(zip(hosts, hosts[1:])):
+            names = left["name"], right["name"]
+            if names == (before, after):
+                return hosts
+            if names == (after, before):
+                return hosts[:i] + [right, left] + hosts[i + 2:]
+        raise ActionError(409, "The server list changed. Reopen Servers and try again.")
 
     def edit(self, hosts, action, body):
         target = None
@@ -1024,6 +1041,8 @@ class Collector:
         """Save and apply `change(current hosts) -> new hosts`."""
         with self.cfg_lock:
             hosts = change(self.cfg["hosts"])
+            if hosts is self.cfg["hosts"]:
+                return
             if self.servers_path:
                 try:
                     save_servers(self.servers_path, self.cfg["config_hosts"], hosts)
@@ -1031,7 +1050,7 @@ class Collector:
                     log.error("Can't write %s: %s", self.servers_path, e)
                     raise ActionError(500, "Can't save the server list. Re-run install.sh pi on the Pi.")
             self.cfg = {**self.cfg, "hosts": hosts}
-        log.info("Servers changed on the screen: %s", ", ".join(f"{h['name']}={h['address']}" for h in hosts))
+        log.info("Server settings changed on the screen (%d configured)", len(hosts))
         self.kick.set()
 
     def reload_config_if_changed(self):
@@ -1062,7 +1081,7 @@ class Collector:
             new["listen"], new["port"] = self.cfg["listen"], self.cfg["port"]
         self.cfg = new
         self.config_error = None
-        log.info("Reloaded config: %s", ", ".join(f"{h['name']}={h['address']}" for h in new["hosts"]))
+        log.info("Reloaded config (%d servers configured)", len(new["hosts"]))
 
     def mark_offline_since(self, hosts):
         """Add "since" (when it stopped answering) to offline servers that were seen online before."""
@@ -1270,6 +1289,16 @@ def make_handler(collector):
     return Handler
 
 
+def publish_port(runtime_dir, port):
+    """Publish the bound port atomically for the kiosk and diagnostics."""
+    with tempfile.TemporaryDirectory(dir=runtime_dir) as temporary_dir:
+        tmp = os.path.join(temporary_dir, "port")
+        with open(tmp, "w", encoding="ascii") as f:
+            f.write(f"{port}\n")
+            os.fchmod(f.fileno(), 0o644)
+        os.replace(tmp, os.path.join(runtime_dir, "port"))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Home lab dashboard aggregator")
     ap.add_argument("--config", default=os.path.join(BASE_DIR, "config.json"))
@@ -1286,10 +1315,14 @@ def main():
     collector.poll_once()
     threading.Thread(target=collector.run, daemon=True).start()
 
-    server = ThreadingHTTPServer((cfg["listen"], cfg["port"]), make_handler(collector))
-    log.info("Dashboard on http://%s:%s (%s)", cfg["listen"], cfg["port"], "demo" if args.demo else
-             ", ".join(f"{h['name']}={h['address']}" for h in cfg["hosts"]))
-    server.serve_forever()
+    with ThreadingHTTPServer((cfg["listen"], cfg["port"]), make_handler(collector)) as server:
+        port = server.server_address[1]
+        runtime_dir = os.environ.get("RUNTIME_DIRECTORY")
+        if runtime_dir:
+            publish_port(runtime_dir, port)
+        log.info("Dashboard listening on port %d%s (%d servers configured)", port,
+                 " in demo mode" if args.demo else "", len(cfg["hosts"]))
+        server.serve_forever()
 
 
 if __name__ == "__main__":

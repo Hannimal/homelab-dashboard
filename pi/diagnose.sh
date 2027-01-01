@@ -9,8 +9,8 @@ info() { printf '        %s\n' "$1"; }
 echo "Dashboard service"
 if systemctl is-active --quiet homelab-dashboard; then ok "homelab-dashboard is running"
 else bad "homelab-dashboard is not running" "journalctl -u homelab-dashboard -n 30"; fi
-PORT="$(python3 -c "import json;print(json.load(open('$DEST/config.json')).get('port',8080))" 2>/dev/null)"
-if [ -z "$PORT" ]; then bad "$DEST/config.json is missing or not valid JSON" "sudo nano $DEST/config.json"; PORT=8080; fi
+PORT="$(cat /run/homelab-dashboard/port 2>/dev/null || true)"
+if ! [[ "$PORT" =~ ^[0-9]{1,5}$ ]]; then bad "Dashboard has not published its port" "sudo systemctl status homelab-dashboard"; PORT=8080; fi
 if curl -fs "http://127.0.0.1:$PORT/api/state" >/dev/null; then ok "API answers on port $PORT"
 else bad "API does not answer on port $PORT"; fi
 
