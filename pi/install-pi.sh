@@ -53,6 +53,10 @@ echo "==> Copying files to $DEST"
 sudo mkdir -p "$DEST/web"
 sudo cp "$SRC/server.py" "$SRC/kiosk.sh" "$SRC/start-kiosk.sh" "$SRC/screen-power.sh" "$SRC/diagnose.sh" "$DEST/"
 sudo cp "$SRC"/web/* "$DEST/web/"
+# deploy.sh sends a VERSION file; an install from a git checkout works it out here.
+if [ -f "$SRC/VERSION" ]; then cat "$SRC/VERSION"; else bash "$SRC/version.sh" 2>/dev/null || echo unknown; fi |
+  sudo tee "$DEST/VERSION" >/dev/null
+sudo chmod 0644 "$DEST/VERSION"
 sudo chmod +x "$DEST/server.py" "$DEST/kiosk.sh" "$DEST/start-kiosk.sh" "$DEST/screen-power.sh" "$DEST/diagnose.sh"
 sudo install -m 0755 "$SRC/backup.sh" "$SRC/restore.sh" "$DEST/"
 sudo install -m 0644 "$SRC/recovery.py" "$DEST/"
@@ -71,7 +75,7 @@ if [ -n "$WIFI" ] || [ -n "$POWER" ] ||
    sudo test -f /etc/polkit-1/rules.d/50-homelab-dashboard-power.rules; then
   CONTROLS=--controls
 fi
-if ! sudo flock -n "$DEST" python3 -I "$SRC/install_config.py" ${CONTROLS:+"$CONTROLS"}; then
+if ! sudo flock -n "$DEST" python3 -I -B "$SRC/install_config.py" ${CONTROLS:+"$CONTROLS"}; then
   echo "Settings installation failed. If a backup or restore is running, retry when it finishes." >&2
   exit 1
 fi

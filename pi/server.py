@@ -582,6 +582,7 @@ class PiInfo:
         except OSError:
             load1 = None
         return {
+            "version": (read_text(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION")) or "").strip() or None,
             "hostname": os.uname().nodename,
             "model": (read_text("/proc/device-tree/model") or "").strip("\x00") or None,
             "os": os_name,
@@ -600,6 +601,7 @@ class PiInfo:
     def demo_data(self):
         gib = 1024 ** 3
         return {
+            "version": "demo",
             "hostname": "homelab-pi", "model": "Raspberry Pi 5 Model B Rev 1.0",
             "os": "Debian GNU/Linux 12 (bookworm)", "kernel": "6.6.51+rpt-rpi-2712", "uptime": "12 days",
             "cpu": round(random.uniform(6, 14), 1), "load1": 0.21, "cores": 4, "mhz": 1500,

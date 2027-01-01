@@ -548,7 +548,7 @@
     put(el, (buttons ? `<div class="setbtns">${buttons}</div>`
       : `<div class="card" style="flex:none">Server, Wi-Fi and power settings are off. Set "pin" in config.json to use them here.</div>`) +
       `<div class="cols"><div class="card"><h3>This Raspberry Pi</h3>${hw}</div><div class="card"><h3>Network</h3>${nets}</div></div>` +
-      `<div class="card" style="flex:none">${kv("Name", p.hostname)}${kv("Model", p.model)}${kv("System", p.os)}${kv("Up for", p.uptime)}${kv("Load", p.load1 != null ? `${p.load1} · ${p.cores} cores${p.mhz ? ` · ${p.mhz} MHz` : ""}` : null)}</div>`);
+      `<div class="card" style="flex:none">${kv("Version", p.version)}${kv("Name", p.hostname)}${kv("Model", p.model)}${kv("System", p.os)}${kv("Up for", p.uptime)}${kv("Load", p.load1 != null ? `${p.load1} · ${p.cores} cores${p.mhz ? ` · ${p.mhz} MHz` : ""}` : null)}</div>`);
   }
   $("info").addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
