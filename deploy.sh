@@ -21,11 +21,20 @@ case "$target" in
     stamp="$(mktemp -d)"
     trap 'rm -rf "$stamp"' EXIT
     ./pi/version.sh > "$stamp/VERSION"
-    tar -C pi -czf - web server.py kiosk.sh start-kiosk.sh screen-power.sh diagnose.sh \
+    tar -C pi -czf - web server.py qnap.py kiosk.sh start-kiosk.sh screen-power.sh diagnose.sh \
       config.example.json install-pi.sh install_config.py backup.sh restore.sh recovery.py \
       homelab-dashboard-backup.service homelab-dashboard-backup.timer -C "$stamp" VERSION | ssh "$host" 'rm -rf ~/homelab-dashboard && mkdir -p ~/homelab-dashboard && tar -C ~/homelab-dashboard -xzf -'
     echo "==> Running the installer"
     ssh -t "$host" "cd ~/homelab-dashboard && ./install-pi.sh $*"
+    ;;
+  nas)
+    echo "==> Copying the NAS agent to $host:~/homelab-nas-agent"
+    # data/ there holds the NAS settings and is kept
+    ssh "$host" 'mkdir -p ~/homelab-nas-agent'
+    tar -czf - -C nas-agent agent.py Dockerfile docker-compose.yml install.sh -C ../pi qnap.py |
+      ssh "$host" 'tar -C ~/homelab-nas-agent -xzf -'
+    echo "==> Running the installer"
+    ssh -t "$host" "cd ~/homelab-nas-agent && sudo ./install.sh $*"
     ;;
   server)
     echo "==> Copying servers/ to $host:~/homelab-agent"
@@ -34,5 +43,5 @@ case "$target" in
     ssh -t "$host" "cd ~/homelab-agent && sudo ./install-agent.sh $*"
     ;;
   *)
-    echo "First argument must be 'pi' or 'server'" >&2; exit 1 ;;
+    echo "First argument must be 'pi', 'server' or 'nas'" >&2; exit 1 ;;
 esac

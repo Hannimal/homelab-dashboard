@@ -1,7 +1,9 @@
 // Turns alerts and container states into the short, plain wording shown on the screen.
 // Pure functions with no DOM access, so tests/words.test.js can run them in Node.
 (function (root) {
-  const TITLES = { cpu: "CPU very busy", mem: "Memory almost full", disk: "Disk almost full", temp: "Running hot", down: "Offline" };
+  const TITLES = { cpu: "CPU very busy", mem: "Memory almost full", disk: "Disk almost full", temp: "Running hot", down: "Offline",
+                   volume: "Volume problem", raid: "RAID problem", drive: "Disk problem", drivetemp: "Disk running hot",
+                   fan: "Fan stopped" };
   const CONTAINER = { running: "Running", exited: "Stopped", dead: "Stopped", restarting: "Restarting", unhealthy: "Unhealthy",
                       paused: "Paused", created: "Not started" };
 

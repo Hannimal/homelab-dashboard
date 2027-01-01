@@ -132,6 +132,30 @@ ssh -L 8080:127.0.0.1:8080 you@192.168.1.50
 
 The service can't write to `config.json`, so these changes are saved in `/var/lib/homelab-dashboard/servers.json`. You can still edit `hosts` in `config.json`: whatever you change there is applied on top of the saved list. To go back to `config.json` alone, delete `servers.json` and restart the service.
 
+## Monitoring a QNAP over SNMP
+
+A QNAP needs nothing installed on it: the Pi reads it with SNMPv3. The screen shows CPU, memory, volumes, system temperature and uptime, and raises alerts for volume, RAID, disk health, disk temperature and a stopped fan. Tested on a TS-269L with QTS 4.3.4.
+
+1. On the NAS, open **Control Panel → Network & File Services → SNMP**, enable SNMPv3, and set a user name, authentication (SHA) and privacy passwords. Use at least 8 characters, without quotes or backslashes.
+2. On the Pi, after updating the dashboard:
+
+```bash
+sudo python3 /opt/homelab-dashboard/qnap.py 192.168.1.20 --add my-nas
+```
+
+It asks for the user name and passwords, reads the NAS once, and saves it in `config.json` only if it answers. The passwords stay in that file, which only root and the dashboard can read (and in `servers.json` once you edit servers on the screen).
+
+**A NAS on another network:** instead of exposing SNMP, run `nas-agent/` on a Docker machine next to the NAS. From your computer:
+
+```bash
+./deploy.sh nas user@docker-machine
+```
+
+It asks for the NAS and serves its reading on port 61210, read-only and without a password. Forward that port on the router, allowing only your own public address, then add it on the Pi under **Settings → Servers** with the router's address and port 61210.
+
+- A NAS is read every 30 seconds.
+- Disk temperature warns at `thresholds.disk_temp_warn` (default 50 °C), volumes at `disk_warn`.
+
 ## Changing Wi-Fi from the screen
 
 Off by default. To turn it on, install with `--wifi`:
@@ -254,6 +278,7 @@ This project is meant for a **trusted home network**. What that means in practic
 | Piece | Exposure | What protects it |
 | --- | --- | --- |
 | Glances API on each server (`:61208`) | Read-only JSON, **no password** | The installer adds a `ufw` rule allowing only the Pi's IP. It prints a warning when it can't (no Pi IP given, or `ufw` missing or inactive). Never expose this port to the internet. |
+| NAS agent (`:61210`), optional | Read-only NAS readings (volumes, disk health, load), **no password**. The SNMP passwords stay on that machine and are never sent | Docker publishes the port past `ufw`, so restrict it on the router: if you forward it, allow only your own public address. |
 | Agent container | Mounts the Docker socket, so a compromised agent can control Docker on that host. `:ro` does not prevent this, it only stops the socket file being replaced | Image pinned to a specific version, `no-new-privileges`, firewall rule above. Keep the pin updated (Dependabot opens a PR monthly). |
 | Dashboard on the Pi (`:8080`) | Shows server names, IPs and container names, **no password** | Listens on `127.0.0.1` by default. Only set `listen` to `0.0.0.0` on a network you trust. Responses carry a strict Content-Security-Policy, `nosniff` and no-referrer headers, and all data is HTML-escaped in the page. |
 | Aggregator service | Polls the agents over plain HTTP | Runs as a throwaway user (`DynamicUser`) with no capabilities, a read-only filesystem, a private `/tmp` and only IP, local and netlink sockets allowed (netlink is how it reads network and Wi-Fi status). |
@@ -302,6 +327,7 @@ shellcheck -S warning deploy.sh install.sh pi/*.sh servers/*.sh
 | Path | What it is |
 | --- | --- |
 | `servers/` | Glances agent: `docker-compose.yml`, `glances.conf`, `install-agent.sh` |
+| `nas-agent/` | Reads a NAS on another network over SNMP and serves it to the Pi (port 61210) |
 | `pi/server.py` | Aggregator. Polls the agents, works out alerts, serves `/api/state` and the page. Standard library only. |
 | `pi/web/index.html` | The dashboard, designed at 800×480 |
 | `pi/kiosk.sh`, `pi/start-kiosk.sh` | Start Chromium in cage, with logging and retries |

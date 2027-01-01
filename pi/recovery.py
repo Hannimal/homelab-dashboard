@@ -59,6 +59,8 @@ def validate_hosts(hosts):
         names.add(name)
         require(isinstance(host.get("paused", False), bool))
         validate_lists(host, "disk_mounts", "expected_stopped")
+        if "snmp" in host:
+            server.qnap.check_settings(host["snmp"])
 
 
 def validate_config(cfg):

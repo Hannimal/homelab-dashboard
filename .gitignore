@@ -18,3 +18,5 @@ __pycache__/
 age-identity.txt
 id_ed25519
 pi/backup/
+nas-agent/data/
+nas-agent/.env

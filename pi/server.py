@@ -2,7 +2,7 @@
 """
 Home lab dashboard - aggregator for the Raspberry Pi.
 
-Polls the Glances agent on every server, normalises the data, works out alerts,
+Polls the Glances agent on every server (or a QNAP over SNMP, see qnap.py), normalises the data, works out alerts,
 and serves the dashboard page plus one JSON endpoint (/api/state).
 
 Standard library only - no pip installs needed.
@@ -31,6 +31,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+import qnap
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(BASE_DIR, "web")
 
@@ -39,7 +41,8 @@ DEFAULTS = {
     "port": 8080,
     "poll_seconds": 5,
     "timeout_seconds": 3,
-    "thresholds": {"cpu_warn": 90, "mem_warn": 90, "disk_warn": 85, "temp_warn": 80},
+    "thresholds": {"cpu_warn": 90, "mem_warn": 90, "disk_warn": 85, "temp_warn": 80,
+                   "disk_temp_warn": 50},
     "hide_containers": ["glances-agent"],
     "expected_stopped": [],
     "alert_confirm_samples": 2,
@@ -222,14 +225,39 @@ def is_paused(host_cfg):
 
 def paused_host(host_cfg):
     """What the page gets for a server that is not being polled."""
-    return {"name": host_cfg["name"], "address": host_cfg["address"], "online": False, "paused": True}
+    nas = {"nas": True} if "snmp" in host_cfg else {}
+    return {"name": host_cfg["name"], "address": host_cfg["address"], "online": False, "paused": True, **nas}
 
 
 ENDPOINTS = ("cpu", "mem", "fs", "uptime", "sensors", "containers", "load")
 
 
+def nas_host(host, data):
+    """The same shape as a Glances server, from a qnap.py reading. A NAS has no containers here."""
+    out = {"name": host["name"], "address": host["address"], "online": False, "nas": True}
+    try:
+        if "error" in data:
+            out["error"] = str(data["error"])
+            return out
+        wanted = set(host.get("disk_mounts") or [])
+        disks = [{"mount": str(d["mount"]), "pct": float(d["pct"]), "used": d.get("used"), "size": d.get("size")}
+                 for d in data["disks"] if not wanted or d["mount"] in wanted]
+        out.update(cpu=float(data["cpu"]), cores=data.get("cores"), mem_used=int(data["mem_used"]),
+                   mem_total=int(data["mem_total"]), mem_pct=float(data["mem_pct"]),
+                   temp=None if data.get("temp") is None else int(data["temp"]),
+                   problems=[(str(key), str(text)) for key, text in data["problems"]],
+                   uptime=human_uptime(data.get("uptime_seconds")), disks=disks,
+                   load1=None, containers=[], running=0, total=0, online=True)
+    except (KeyError, TypeError, ValueError):   # a proxy agent's answer comes over the network
+        out["error"] = "The NAS reading is not valid"
+    return out
+
+
 def collect_host(host, cfg):
-    """Fetch one host's stats from its Glances API and normalise them."""
+    """Fetch one host's stats from its Glances API (or over SNMP) and normalise them."""
+    if "snmp" in host:
+        return nas_host(host, qnap.read(host["address"], host["snmp"], cfg["timeout_seconds"],
+                                        cfg["thresholds"]["disk_temp_warn"]))
     base = f"http://{host['address']}:{host.get('port', 61208)}/api/4"
     timeout = cfg["timeout_seconds"]
     out = {"name": host["name"], "address": host["address"], "online": False}
@@ -248,6 +276,9 @@ def collect_host(host, cfg):
     except Exception as e:
         out["error"] = str(e)
         return out
+
+    if isinstance(raw.get("mem"), dict) and isinstance(raw["mem"].get("nas"), dict):
+        return nas_host(host, raw["mem"]["nas"])   # nas-agent/, standing in for a NAS on another network
 
     out["online"] = True
     cpu = raw.get("cpu") or {}
@@ -323,7 +354,8 @@ def evaluate(host, cfg, host_cfg=None):
         return host
     if not host["online"]:
         host["status"] = "down"
-        host["alerts"] = [{"host": host["name"], "level": "down", "key": "down", "text": "Agent not responding"}]
+        text = "SNMP not responding" if host.get("nas") else "Agent not responding"
+        host["alerts"] = [{"host": host["name"], "level": "down", "key": "down", "text": text}]
         return host
 
     def add(key, text):
@@ -333,16 +365,20 @@ def evaluate(host, cfg, host_cfg=None):
         add("cpu", f"CPU at {host['cpu']:.0f}%")
     if host["mem_pct"] >= t["mem_warn"]:
         add("mem", f"Memory at {host['mem_pct']:.0f}%")
+    disk_word = "Volume" if host.get("nas") else "Disk"
     for d in host["disks"]:
         if d["pct"] >= t["disk_warn"]:
-            add(f"disk:{d['mount']}", f"Disk {d['mount']} at {d['pct']:.0f}%")
+            add(f"disk:{d['mount']}", f"{disk_word} {d['mount']} at {d['pct']:.0f}%")
     if host.get("temp") is not None and host["temp"] >= t["temp_warn"]:
-        add("temp", f"CPU temperature {host['temp']}°C")
+        add("temp", f"{'System' if host.get('nas') else 'CPU'} temperature {host['temp']}°C")
     ok_stopped = set(cfg["expected_stopped"]) | set((host_cfg or {}).get("expected_stopped") or [])
     for c in host["containers"]:
         if c["status"] == "running" or c["name"] in ok_stopped:
             continue
         add(f"container:{c['name']}:{c['status']}", f"{c['name']} is {c['status']}")
+
+    for key, text in host.pop("problems", []):
+        add(key, text)
 
     host["alerts"] = alerts
     host["status"] = "warn" if alerts else "ok"
@@ -907,7 +943,8 @@ class ServerSetup:
         action = body.get("action")
         if action == "test":
             _, address, port = self.validate({**body, "name": "test"})
-            self.test(address, port)
+            target = next((h for h in self.collector.cfg["hosts"] if h["name"] == body.get("target")), {})
+            self.test(address, port, target.get("snmp"))
         elif action == "reorder":
             self.collector.edit_hosts(lambda hosts: self.reorder(hosts, body))
         elif action in ("add", "update", "pause", "remove"):
@@ -964,8 +1001,14 @@ class ServerSetup:
             del new["port"]
         return [new if h is target else h for h in hosts] if target else hosts + [new]
 
-    def test(self, address, port):
+    def test(self, address, port, snmp=None):
         if self.collector.demo:
+            return
+        if snmp is not None:
+            data = qnap.read(address, snmp, self.collector.cfg["timeout_seconds"],
+                             self.collector.cfg["thresholds"]["disk_temp_warn"])
+            if "error" in data:
+                raise ActionError(502, f"No SNMP answer from {address}: {data['error']}"[:200])
             return
         try:
             data = fetch_json(f"http://{address}:{port}/api/4/mem", self.collector.cfg["timeout_seconds"])
@@ -975,6 +1018,8 @@ class ServerSetup:
             raise ActionError(502, f"No answer from {address}:{port}. Is the agent installed there?")
         if not isinstance(data, dict) or "percent" not in data:
             raise ActionError(502, f"{address}:{port} answers, but it is not a Glances agent.")
+        if isinstance(data.get("nas"), dict) and "error" in data["nas"]:
+            raise ActionError(502, f"The agent answers, but not the NAS: {data['nas']['error']}"[:200])
 
 
 class ScreenState:
