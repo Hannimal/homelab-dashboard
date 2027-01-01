@@ -155,6 +155,7 @@ It asks for the NAS and serves its reading on port 61210, read-only and without 
 
 - A NAS is read every 30 seconds.
 - Disk temperature warns at `thresholds.disk_temp_warn` (default 50 °C), volumes at `disk_warn`.
+- The disk warning level can differ per server: set **Disk warn %** under **Settings → Servers**, or `"disk_warn": 95` on its entry in `hosts`. Left empty, the server follows `thresholds.disk_warn` (default 85).
 
 ## Changing Wi-Fi from the screen
 

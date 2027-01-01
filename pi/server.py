@@ -219,6 +219,12 @@ def cpu_temp(sensors):
     return round(max(s["value"] for s in chosen)) if chosen else None
 
 
+def check_disk_warn(value):
+    """A server's own disk warning level, as a percentage."""
+    if type(value) is not int or not 1 <= value <= 100:
+        raise ValueError("disk_warn must be a whole number from 1 to 100")
+
+
 def is_paused(host_cfg):
     return host_cfg.get("paused") is True
 
@@ -366,8 +372,9 @@ def evaluate(host, cfg, host_cfg=None):
     if host["mem_pct"] >= t["mem_warn"]:
         add("mem", f"Memory at {host['mem_pct']:.0f}%")
     disk_word = "Volume" if host.get("nas") else "Disk"
+    disk_warn = (host_cfg or {}).get("disk_warn", t["disk_warn"])
     for d in host["disks"]:
-        if d["pct"] >= t["disk_warn"]:
+        if d["pct"] >= disk_warn:
             add(f"disk:{d['mount']}", f"{disk_word} {d['mount']} at {d['pct']:.0f}%")
     if host.get("temp") is not None and host["temp"] >= t["temp_warn"]:
         add("temp", f"{'System' if host.get('nas') else 'CPU'} temperature {host['temp']}°C")
@@ -952,7 +959,8 @@ class ServerSetup:
         elif action != "list":
             raise ActionError(400, "Unknown action.")
         return [{"name": h["name"], "address": h["address"], "port": h.get("port", self.DEFAULT_PORT),
-                 "paused": is_paused(h)}
+                 "paused": is_paused(h),
+                 **({"disk_warn": h["disk_warn"]} if "disk_warn" in h else {})}
                 for h in self.collector.cfg["hosts"]]
 
     @staticmethod
@@ -999,6 +1007,15 @@ class ServerSetup:
         new = {**(target or {}), "name": name, "address": address, "port": port}
         if port == self.DEFAULT_PORT:
             del new["port"]
+        if "disk_warn" in body:   # empty means: follow thresholds.disk_warn
+            if body["disk_warn"] is None:
+                new.pop("disk_warn", None)
+            else:
+                try:
+                    check_disk_warn(body["disk_warn"])
+                except ValueError:
+                    raise ActionError(400, "The disk warning must be between 1 and 100, or empty.") from None
+                new["disk_warn"] = body["disk_warn"]
         return [new if h is target else h for h in hosts] if target else hosts + [new]
 
     def test(self, address, port, snmp=None):
@@ -1317,7 +1334,9 @@ def make_handler(collector):
                     return self.send_json({"error": e.message}, e.status)
             if route == "/api/servers":
                 try:
-                    return self.send_json({"servers": collector.servers.run(body)})
+                    servers = collector.servers.run(body)
+                    return self.send_json({"servers": servers,
+                                           "disk_warn": collector.cfg["thresholds"]["disk_warn"]})
                 except ActionError as e:
                     return self.send_json({"error": e.message}, e.status)
             wifi = collector.wifi

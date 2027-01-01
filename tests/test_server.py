@@ -862,5 +862,24 @@ class PollOnce(unittest.TestCase):
         self.assertTrue(all("key" not in a for h in second["hosts"] for a in h["alerts"]))
 
 
+class DiskWarnPerServer(unittest.TestCase):
+    def test_own_level_wins(self):
+        full = [{"mount": "/", "pct": 92.0}]
+        self.assertTrue(server.evaluate(host(disks=full), cfg(), {})["alerts"])
+        self.assertFalse(server.evaluate(host(disks=full), cfg(), {"disk_warn": 95})["alerts"])
+
+    def test_saved_from_the_screen(self):
+        setup = server.ServerSetup(None, None)
+        hosts = [{"name": "a", "address": "10.0.0.1"}]
+        body = {"target": "a", "name": "a", "address": "10.0.0.1", "port": 61208}
+        hosts = setup.edit(hosts, "update", {**body, "disk_warn": 95})
+        self.assertEqual(hosts[0]["disk_warn"], 95)
+        self.assertEqual(setup.edit(hosts, "update", body)[0]["disk_warn"], 95)   # not sent: kept
+        self.assertNotIn("disk_warn", setup.edit(hosts, "update", {**body, "disk_warn": None})[0])
+        for bad in (0, 101, "90", True):
+            with self.assertRaises(server.ActionError):
+                setup.edit(hosts, "update", {**body, "disk_warn": bad})
+
+
 if __name__ == "__main__":
     unittest.main()
