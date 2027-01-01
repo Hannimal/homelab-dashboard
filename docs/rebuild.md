@@ -1,40 +1,48 @@
 # Rebuild the Pi after a dead SD card
 
-The servers keep their agents, so only the Pi needs setting up again. What lived only on the card is `/opt/homelab-dashboard/config.json` (servers, thresholds, PIN, sleep schedule) and the servers added on the screen. Keep a private note of those.
+The December 31 SD card failure left the server agents intact. Rebuild only the Pi. A [verified off-device backup](backups.md) restores both the live config and the on-screen server list, including its order. Without a previous backup, use the manual steps below.
 
-Below, `you` is your user on the Pi and `192.168.1.50` is the Pi's address.
-
-## Steps
+## Prepare a fresh card
 
 1. In Raspberry Pi Imager choose your Pi model, then **Raspberry Pi OS Lite (64-bit)**. Writing erases the card.
 2. In customisation set the hostname, your user, Wi-Fi if needed, and turn on SSH with your computer's public key.
 3. Boot the Pi and give it a few minutes. Give it the same IP address as before (a DHCP reservation helps): the servers' firewalls allow only that address.
-4. On your computer, forget the old card's SSH host key:
+4. Verify the new Pi's SSH host key fingerprint at the console before trusting it. If the address was reused, remove the old entry with `ssh-keygen -R pi.example` on your computer. Replace `pi.example` and `you` throughout with your own host and user.
+5. From a trusted checkout containing the recovery tools, run the following on your computer. Keep the same control flags you used before. Omit `--wifi` or `--power` if unused. The installer seeds the example and may prompt for a temporary PIN. A restore replaces that PIN.
 
    ```bash
-   ssh-keygen -R 192.168.1.50
+   ./deploy.sh pi you@pi.example --console --wifi --power
    ```
 
-5. Copy `pi/config.example.json` to `pi/config.json` and fill in your servers and screen settings.
-6. From the repo folder, install. Leave out `--wifi` or `--power` if you don't use them. It asks you to choose a PIN:
+## Restore a verified backup
 
-   ```bash
-   ./deploy.sh pi you@192.168.1.50 --console --wifi --power
-   ```
+Use the NAS admin account to download a known-good, completed `.age` file. Copy the encrypted file to the Pi as `~/snapshot.age`. Bring the matching private age identity on removable media. The following commands run **on the Pi**. Substitute the actual mount path. The identity must contain a single native age key. The temporary root-only copy goes in `/run`, which is cleared on reboot.
 
-7. Delete both config copies. Running the installer again while they exist would overwrite the PIN and live settings:
+```bash
+sudo apt-get update
+sudo apt-get install -y age
+sudo install -m 0600 /media/recovery/dashboard.agekey /run/dashboard.agekey
+sudo /opt/homelab-dashboard/restore.sh --check -i /run/dashboard.agekey ~/snapshot.age
+```
 
-   ```bash
-   rm pi/config.json && ssh you@192.168.1.50 'rm ~/homelab-dashboard/config.json'
-   ```
+Only after the check succeeds, explicitly replace the newly installed settings. On an existing Pi, pause its backup timer first and check the timestamp of the selected snapshot. Avoid concurrent installs or manual edits.
 
-8. Reboot:
+```bash
+sudo /opt/homelab-dashboard/restore.sh --replace -i /run/dashboard.agekey ~/snapshot.age
+sudo rm -f /run/dashboard.agekey
+```
 
-   ```bash
-   ssh -t you@192.168.1.50 sudo reboot
-   ```
+Remove the temporary key even if a command fails, then unmount and disconnect the recovery media. The default restore refuses to overwrite either file. With `--replace`, the script stops the service, saves existing files in a private directory under `/var/backups/homelab-dashboard/`, replaces the files and starts the service. A snapshot without screen edits **removes** any existing `servers.json`. A failed write, restart or health check triggers a rollback attempt.
 
-9. On the screen, add any remaining servers under **Settings → Servers**.
+If interrupted or rollback fails, rerun the restore from a known-good snapshot. Keep the printed safety directory until verified. It contains sensitive plaintext on the Pi. Remove only that specific directory once it is no longer needed.
+
+## If you have no backup
+
+On the Pi, edit `sudo nano /opt/homelab-dashboard/config.json` and reconstruct the hosts, thresholds, PIN and schedule from your own records. Restart with `sudo systemctl restart homelab-dashboard`. Add, pause or reorder any remaining servers under **Settings → Servers**. Changes made only on the failed card cannot be recovered by the installer.
+
+## Finish either rebuild
+
+Run `sudo reboot` on the Pi so the kiosk picks up any restored port. Check the screen, server order, paused hosts, PIN, and sleep schedule. Recreate the [backup setup](backups.md) with the original public recipient and a new upload key. Revoke the old Pi upload key on the NAS. Verify a fresh snapshot and re-enable the timer.
 
 ## Fan control
 

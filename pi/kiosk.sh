@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Opens the dashboard full screen. Started automatically at desktop login.
-PORT="$(python3 -c 'import json;print(json.load(open("/opt/homelab-dashboard/config.json")).get("port",8080))' 2>/dev/null || echo 8080)"
-URL="http://127.0.0.1:${PORT}/"
-
-# Wait for the dashboard service (up to 60 s) so Chromium doesn't show an error page
+# The service publishes just its port once it has bound the socket.
+URL="http://127.0.0.1:8080/"
 for _ in $(seq 1 60); do
-  curl -fs "${URL}healthz" >/dev/null 2>&1 && break
+  PORT="$(cat /run/homelab-dashboard/port 2>/dev/null || true)"
+  if [[ "$PORT" =~ ^[0-9]{1,5}$ ]]; then
+    URL="http://127.0.0.1:${PORT}/"
+    curl -fs "${URL}healthz" >/dev/null 2>&1 && break
+  fi
   sleep 1
 done
 

@@ -7,8 +7,8 @@
 # from the network: the methods below are fixed, and config.json only picks one of them.
 #
 # Every switch is logged to ~/.cache/homelab-screen.log, which says which method worked.
-DEST=/opt/homelab-dashboard
-PORT="$(python3 -c "import json;print(json.load(open('$DEST/config.json')).get('port',8080))" 2>/dev/null || echo 8080)"
+PORT="$(cat /run/homelab-dashboard/port 2>/dev/null || true)"
+[[ "$PORT" =~ ^[0-9]{1,5}$ ]] || PORT=8080
 URL="http://127.0.0.1:${PORT}/api/screen"
 LOG="$HOME/.cache/homelab-screen.log"
 mkdir -p "$(dirname "$LOG")"

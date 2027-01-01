@@ -5,8 +5,7 @@
 #   ./deploy.sh server you@192.168.1.11  [PI_IP]
 #
 # Replaces the remote folder each time (no nested-folder surprises).
-# Your live settings in /opt/homelab-dashboard/config.json are never touched
-# unless you have a pi/config.json locally (that file is git-ignored).
+# Only ship the Pi runtime and installer. Keep local settings and keys off the wire.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -19,7 +18,9 @@ shift 2
 case "$target" in
   pi)
     echo "==> Copying pi/ to $host:~/homelab-dashboard"
-    tar -C pi --exclude='__pycache__' -czf - . | ssh "$host" 'rm -rf ~/homelab-dashboard && mkdir -p ~/homelab-dashboard && tar -C ~/homelab-dashboard -xzf -'
+    tar -C pi -czf - web server.py kiosk.sh start-kiosk.sh screen-power.sh diagnose.sh \
+      config.example.json install-pi.sh install_config.py backup.sh restore.sh recovery.py \
+      homelab-dashboard-backup.service homelab-dashboard-backup.timer | ssh "$host" 'rm -rf ~/homelab-dashboard && mkdir -p ~/homelab-dashboard && tar -C ~/homelab-dashboard -xzf -'
     echo "==> Running the installer"
     ssh -t "$host" "cd ~/homelab-dashboard && ./install-pi.sh $*"
     ;;

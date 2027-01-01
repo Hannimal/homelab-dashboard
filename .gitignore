@@ -11,3 +11,10 @@ __pycache__/
 .idea/
 .DS_Store
 *.swp
+
+# Keep encrypted snapshots and recovery / upload keys outside the checkout
+*.age
+*.agekey
+age-identity.txt
+id_ed25519
+pi/backup/
